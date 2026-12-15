@@ -67,8 +67,9 @@ Run it on a C128 in C64 mode. It:
 2. restores a splash image that an earlier run left in VDC RAM, if it finds one. Load and run it
    twice without a reset to see that.
 3. shows that a copy past the end of VDC RAM is refused.
-4. draws a hi-res image, stashes the bitmap and colors (9000 bytes) with a small header, wipes
-   the image, copies it back and compares checksums.
+4. draws a test card (a frame, a grid, both diagonals, eight color bars and a label), stashes
+   the bitmap and colors (9000 bytes) with a small header, wipes the screen, copies the card
+   back and compares checksums.
 
 ## The test: `test/LibTest.asm`
 

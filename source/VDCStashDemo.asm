@@ -13,6 +13,7 @@ CHROUT     = $ffd2
 Jiffy      = $a1            ; C64 KERNAL jiffy clock: $a1 = mid byte, $a2 = low byte
 
 Ptr        = $fd            ; $fd/$fe; the library uses $fb/$fc
+Glyph      = $22            ; $22/$23, a BASIC scratch pointer, free while this runs
 
 Bitmap     = $2000          ; VIC bank 0, $D018 = $18: bitmap here, colors at $0400
 ScreenRAM  = $0400
@@ -281,60 +282,214 @@ SumRange
         jmp -
 ++      rts
 
-; Concentric diamonds, with a color pair per cell from its position, so a lost or shifted
-; byte shows
+; A test card: a frame, a grid every 40 pixels, both diagonals, eight color bars and a label,
+; so a lost, shifted or swapped page shows at a glance
 DrawImage
-        lda #<Bitmap
-        sta Ptr
-        lda #>Bitmap
-        sta Ptr+1
+        jsr ClearImage
+
+        ldx #0                  ; horizontal lines
+--      lda HLines,x
+        sta PY
         lda #0
-        sta Hi
-        ldx #32
-        ldy #0
--       tya
-        and #7
-        sta Tmp
-        tya
-        lsr
-        lsr
-        lsr
-        clc
-        adc Hi
-        eor Tmp
-        asl
-        eor Hi
-        sta (Ptr),y
-        iny
+        sta PX
+        sta PX+1
+-       jsr Plot
+        jsr NextX
+        bcc -
+        inx
+        cpx #HLineCount
+        bne --
+
+        ldx #0                  ; vertical lines
+--      lda VLinesLo,x
+        sta PX
+        lda VLinesHi,x
+        sta PX+1
+        lda #0
+        sta PY
+-       jsr Plot
+        inc PY
+        lda PY
+        cmp #200
         bne -
-        inc Ptr+1
-        inc Hi
-        dex
+        inx
+        cpx #VLineCount
+        bne --
+
+        lda #0                  ; diagonals: y = x * 5 / 8, and 199 minus that
+        sta PX
+        sta PX+1
+-       lda PX                  ; Num = PX * 5
+        sta Num
+        lda PX+1
+        sta Num+1
+        asl Num
+        rol Num+1
+        asl Num
+        rol Num+1
+        lda Num
+        clc
+        adc PX
+        sta Num
+        lda Num+1
+        adc PX+1
+        lsr                     ; / 8: the result fits in 8 bits
+        ror Num
+        lsr
+        ror Num
+        lsr
+        ror Num
+        lda Num
+        sta PY
+        jsr Plot
+        lda #199
+        sec
+        sbc Num
+        sta PY
+        jsr Plot
+        jsr NextX
+        bcc -
+
+        ldx #0                  ; the label, glyphs from the character ROM
+-       lda Label,x
+        jsr PutChar
+        inx
+        cpx #LabelLen
         bne -
 
+        lda #<ScreenRAM         ; color bars: 25 rows of the 40-byte bar row
+        sta Ptr
         lda #>ScreenRAM
         sta Ptr+1
-        ldx #4
-        ldy #0
--       tya
-        lsr
-        lsr
-        and #$0f
-        sta Tmp
-        tya
-        asl
-        asl
-        asl
-        asl
-        ora Tmp
-        eor Ptr+1
+        ldx #25
+--      ldy #39
+-       lda BarRow,y
         sta (Ptr),y
-        iny
-        bne -
+        dey
+        bpl -
+        lda Ptr
+        clc
+        adc #40
+        sta Ptr
+        bcc +
         inc Ptr+1
-        dex
-        bne -
++       dex
+        bne --
         rts
+
+; PX += 1; carry set once PX reaches 320
+NextX   inc PX
+        bne +
+        inc PX+1
++       lda PX+1
+        cmp #>320
+        bcc +
+        lda PX
+        cmp #<320
++       rts
+
+; Set pixel (PX, PY). Keeps X.
+Plot    stx PlotX
+        lda PY
+        lsr
+        lsr
+        lsr
+        tax
+        lda PX
+        and #$f8
+        clc
+        adc RowLo,x
+        sta Ptr
+        lda PX+1
+        adc RowHi,x
+        sta Ptr+1
+        lda PY
+        and #7
+        tay
+        lda PX
+        and #7
+        tax
+        lda BitMask,x
+        ora (Ptr),y
+        sta (Ptr),y
+        ldx PlotX
+        rts
+
+; A = screen code, X = label position: copy its 8 glyph rows into the label's cell. Keeps X.
+PutChar sta Glyph
+        lda #0
+        sta Glyph+1
+        asl Glyph                 ; glyph address = $D000 + code * 8
+        rol Glyph+1
+        asl Glyph
+        rol Glyph+1
+        asl Glyph
+        rol Glyph+1
+        lda Glyph+1
+        clc
+        adc #$d0
+        sta Glyph+1
+        txa                     ; cell address = label row + (first column + X) * 8
+        clc
+        adc #LabelCol
+        sta Ptr
+        lda #0
+        sta Ptr+1
+        asl Ptr
+        rol Ptr+1
+        asl Ptr
+        rol Ptr+1
+        asl Ptr
+        rol Ptr+1
+        lda Ptr
+        clc
+        adc #<(Bitmap + LabelRow * 320)
+        sta Ptr
+        lda Ptr+1
+        adc #>(Bitmap + LabelRow * 320)
+        sta Ptr+1
+        sei                     ; character ROM in at $D000 while copying
+        lda $01
+        pha
+        and #$fb
+        sta $01
+        ldy #7
+-       lda (Glyph),y
+        sta (Ptr),y
+        dey
+        bpl -
+        pla
+        sta $01
+        cli
+        rts
+
+HLines      !byte 0, 40, 80, 120, 160, 199
+HLineCount  = 6
+VLinesLo    !byte <0, <40, <80, <120, <160, <200, <240, <280, <319
+VLinesHi    !byte >0, >40, >80, >120, >160, >200, >240, >280, >319
+VLineCount  = 9
+BitMask     !byte $80, $40, $20, $10, $08, $04, $02, $01
+RowLo
+!for r, 0, 24 { !byte <(Bitmap + r * 320) }
+RowHi
+!for r, 0, 24 { !byte >(Bitmap + r * 320) }
+
+; Hi-res color byte: pixel color in the high nybble, background in the low. White, yellow,
+; cyan, green, purple, red, blue, black, with black lines on the light bars and white on the dark.
+BarRow
+        !fill 5, $01
+        !fill 5, $07
+        !fill 5, $03
+        !fill 5, $05
+        !fill 5, $14
+        !fill 5, $12
+        !fill 5, $16
+        !fill 5, $10
+
+LabelRow    = 2
+LabelCol    = 13
+Label       !scr "vdcstash test"
+LabelLen    = * - Label
 
 ClearImage
         lda #>Bitmap
@@ -463,7 +618,7 @@ Pow10   !word 10000, 1000, 100, 10, 1
 ; ---------------------------------------------------------------- data
 
 MsgTitle    !pet 147, "vdcstashdemo: c128 vdc ram from c64 mode", 13, 13, 0
-MsgNone     !pet "no vdc stash: not a c128, or no vdc.", 13, 0
+MsgNone     !pet "no vdc stash: not a c128, no vdc, or", 13, "the vdc never reports ready.", 13, 0
 MsgSize     !pet "vdc stash size: ", 0
 MsgKB       !pet "k", 13, 0
 MsgFound    !pet "splash found from an earlier run.", 13, "restoring it...", 13, 0
@@ -484,7 +639,9 @@ HadOld      !byte 0
 OldBad      !byte 0
 RangeShown  !byte 0
 RangeRefused !byte 0
-Hi          !byte 0
+PX          !word 0
+PY          !byte 0
+PlotX       !byte 0
 Tmp         !byte 0
 Started     !byte 0
 Count       !word 0

@@ -3,7 +3,8 @@
 ; Calls, all with JSR (or the macros of the same name, for constant arguments):
 ;
 ;   vdc_stash_size_kb   -> A = 16 or 64 (Z clear), or 0 (Z set) if there is no stash: not a C128,
-;                          or no VDC answers. The first call detects and sets up the VDC.
+;                          or no VDC answers, or the VDC never reports ready. The first call
+;                          detects and sets up the VDC.
 ;   to_vdc_stash        copy vs_len bytes from C64 memory at vs_dram to VDC RAM at vs_vdc
 ;   from_vdc_stash      copy vs_len bytes from VDC RAM at vs_vdc to C64 memory at vs_dram
 ;   vdc_stash_init      detect and set up again (vdc_stash_size_kb does this once by itself)
@@ -81,6 +82,12 @@ vdc_stash_init
         lda $d030               ; C128 VIC-IIe: bits 0-1 are real (reads $fc at 1 MHz); a C64 reads $ff
         cmp #$ff
         beq .done
+        jsr vs_ready_wait       ; a VDC that never sets its ready bit would hang every access
+        bcs .done
+        lda #18
+        sta VS_ADR
+        jsr vs_ready_wait       ; and it has to answer a register select, too
+        bcs .done
         lda #$12                ; a VDC holds what is written to its update address
         ldy #$34
         jsr vs_seek
@@ -230,6 +237,23 @@ vs_seek pha
         sty VS_DATA
         lda #31
         sta VS_ADR
+        rts
+
+; Carry clear once the VDC's ready bit ($D600 bit 7) is set; carry set if it stays clear for
+; 65536 polls, about 0.7 s at 1 MHz. Seen on a real C128 in C64 mode: $D600 read $01 (not ready)
+; for good, so every access waited forever, until booting C128 mode and GO64 set the VDC up.
+vs_ready_wait
+        ldx #0
+        ldy #0
+-       bit VS_ADR
+        bmi +
+        dex
+        bne -
+        dey
+        bne -
+        sec
+        rts
++       clc
         rts
 
 ; X = register, A = value

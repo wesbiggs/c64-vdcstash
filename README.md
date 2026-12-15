@@ -24,7 +24,7 @@ and fall back to the disk when it is 0.
 
 | Call | Does |
 |---|---|
-| `vdc_stash_size_kb` | Returns the stash size in KB in A: 16, 64, or 0 (Z set) when this is not a C128 or no VDC answers. The first call detects and sets up the VDC. |
+| `vdc_stash_size_kb` | Returns the stash size in KB in A: 16, 64, or 0 (Z set) when this is not a C128, no VDC answers, or the VDC never reports ready. The first call detects and sets up the VDC. |
 | `to_vdc_stash` | Copies `vs_len` bytes from C64 memory at `vs_dram` to VDC RAM at `vs_vdc`. |
 | `from_vdc_stash` | Copies `vs_len` bytes from VDC RAM at `vs_vdc` to C64 memory at `vs_dram`. |
 | `vdc_stash_init` | Detects and sets up again. `vdc_stash_size_kb` does this once by itself. |
@@ -43,7 +43,10 @@ and fall back to the disk when it is 0.
   9000-byte hi-res screen takes about a third of a second each way.
 
 **Detection.** It checks `$D030` for a C128's VIC-IIe before touching `$D600`, which on a C64 is
-a SID mirror. Then it checks that a VDC holds what is written to its update address. Then it
+a SID mirror. Then it waits, for at most about 0.7 s, for the VDC's ready bit, before and
+after selecting a register: on one real C128 in C64 mode the VDC never reported ready until C128
+mode had set it up, and without the time limit every access waited forever. Then it checks that
+a VDC holds what is written to its update address. Then it
 loads the C128 KERNAL's VDC register table (318020-05, `$E2F8`, with its revision and PAL
 patches). Nothing guarantees the VDC was set up before C64 mode, and its DRAM refresh depends
 on its display timing. Last it sizes the RAM. It probes address 0 and each single address bit,
@@ -83,12 +86,15 @@ mkdir -p build && acme -f cbm -o build/VDCStashDemo.prg source/VDCStashDemo.asm 
 
 ## Tested
 
-Only in VICE 3.7.1:
+On a real C128 in C64 mode, LibTest passes once the VDC is set up (from a cold start, or after
+`GO64`). That machine is where the never-ready VDC was seen; the time limit that now catches it
+was checked in VICE with the ready bit forced off, not on that machine.
+
+In VICE 3.7.1:
 
 - **`x128 -go64`** (PAL, VDC revision 2), with both 16 KB and 64 KB of VDC RAM. The demo ran
   twice per boot, with and without loading it again in between, and LibTest passed.
 - **`x64sc`**, where the demo reports that there is no stash.
 
-Not yet run on real hardware. Detection assumes that a 16 KB VDC in 64 KB mode ignores whole
-address bits, as VICE models it. A different aliasing pattern on real chips could make a
-16 KB VDC read as 64 KB.
+Detection assumes that a 16 KB VDC in 64 KB mode ignores whole address bits, as VICE models
+it. A different aliasing pattern on real chips could make a 16 KB VDC read as 64 KB.

@@ -1,37 +1,94 @@
 # VDCStash
 
-A standalone C64-mode program that uses a C128's 8563 VDC RAM as a stash, with no
-cartridge. It is a demonstration of the idea, not a library.
+An ACME library for using a C128's 8563 VDC RAM as a stash from C64 mode, with no
+cartridge. On a C128 in C64 mode the MMU is locked and the second RAM bank is out of reach,
+but the VDC still answers at `$D600`, so its 16 KB (64 KB on a C128DCR or an upgraded board)
+can hold data a program would otherwise reload from disk: a title screen, a level to restart,
+an overlay.
 
-Run on a C128 in C64 mode (`GO64`, or hold C= at power-on), it:
+A C64 has no VDC, so a program has to treat the stash as an optional cache: ask for its size,
+and fall back to the disk when it is 0.
 
-1. checks for a C128 (`$D030` reads `$FF` on a C64's VIC-II) and stops before touching
-   `$D600` if it is not on one. On a C64, `$D600` is a SID mirror.
-2. checks that a VDC answers, by writing the update-address registers and reading them back.
-3. initializes the VDC from the register table in the C128 KERNAL (318020-05, `$E2F8`, with
-   its revision and PAL patches). Nothing guarantees the VDC was set up before C64 mode, and
-   its DRAM refresh depends on its display timing.
-4. restores a splash image that an earlier run left in VDC RAM, if it finds one. That is the
-   "start over" case: `RUN` it twice without a reset.
-5. tests VDC RAM in 64 KB mode (R28 bit 4 set) and then in 16 KB mode, to find how much there
-   is. The test detects any address bit the RAM ignores, so a 16 KB VDC fails in 64 KB mode.
-6. draws a hi-res image, stashes the bitmap and the color matrix (36 pages, 9216 bytes) at
-   VDC `$0000`, wipes it, copies it back and compares checksums. A 6-byte header at VDC
-   `$3FF0` marks the stash for the next run.
+## The library: `lib/vdcstash.inc`
 
-The stash always uses 16 KB mode, so it works the same on every C128.
+```asm
+!source "lib/vdcstash.inc"
+
+        jsr vdc_stash_size_kb       ; A = 16 or 64, or 0 (Z set): no stash
+        beq no_stash
+        +to_vdc_stash   $2000, 8000, $0000    ; dramStart, len, vdcStart
+        ...
+        +from_vdc_stash $0000, 8000, $2000    ; vdcStart, len, dramStart
+        bcs failed                  ; carry set: nothing was copied
+```
+
+| Call | Does |
+|---|---|
+| `vdc_stash_size_kb` | Returns the stash size in KB in A: 16, 64, or 0 (Z set) when this is not a C128 or no VDC answers. The first call detects and sets up the VDC. |
+| `to_vdc_stash` | Copies `vs_len` bytes from C64 memory at `vs_dram` to VDC RAM at `vs_vdc`. |
+| `from_vdc_stash` | Copies `vs_len` bytes from VDC RAM at `vs_vdc` to C64 memory at `vs_dram`. |
+| `vdc_stash_init` | Detects and sets up again. `vdc_stash_size_kb` does this once by itself. |
+| `+to_vdc_stash dram, len, vdc` | Sets the three parameters from constants and calls `to_vdc_stash`. |
+| `+from_vdc_stash vdc, len, dram` | Sets the three parameters from constants and calls `from_vdc_stash`. |
+
+- **Results:** the copies return carry clear when done. They return carry set and copy nothing
+  when there is no stash, or when `vdcStart + len` runs past the end of VDC RAM.
+- **Parameters:** `vs_dram`, `vs_vdc` and `vs_len` are words in the library. For addresses known
+  only at run time, store them there and `JSR` the routine. The copies leave them unchanged, so
+  a second copy only needs the parameters that differ.
+- **Registers:** every call changes A, X and Y.
+- **Zero page:** two bytes, `$FB`/`$FC` by default. Define `VDCSTASH_ZP` before the `!source` to
+  move them.
+- **Speed:** about 20 cycles a byte, because each byte waits for the VDC's ready bit. In VICE, a
+  9000-byte hi-res screen takes about a third of a second each way.
+
+**Detection.** It checks `$D030` for a C128's VIC-IIe before touching `$D600`, which on a C64 is
+a SID mirror. Then it checks that a VDC holds what is written to its update address. Then it
+loads the C128 KERNAL's VDC register table (318020-05, `$E2F8`, with its revision and PAL
+patches). Nothing guarantees the VDC was set up before C64 mode, and its DRAM refresh depends
+on its display timing. Last it sizes the RAM. It probes address 0 and each single address bit,
+first in 64 KB mode and then in 16 KB mode, and writes the probed bytes back afterwards. So
+detection keeps whatever a stash already holds, and a program that is loaded again finds its
+data still there.
+
+**The library owns the VDC.** Loading the register table resets an 80-column display set up
+before `GO64` to the C128's defaults. An interrupt handler that also uses the VDC must not run
+during a call, because `$D600` holds the selected register between the two halves of an
+access. The KERNAL's own interrupt handler doesn't touch the VDC.
+
+## The demo: `source/VDCStashDemo.asm`
+
+Run it on a C128 in C64 mode. It:
+
+1. asks for the stash size.
+2. restores a splash image that an earlier run left in VDC RAM, if it finds one. Load and run it
+   twice without a reset to see that.
+3. shows that a copy past the end of VDC RAM is refused.
+4. draws a hi-res image, stashes the bitmap and colors (9000 bytes) with a small header, wipes
+   the image, copies it back and compares checksums.
+
+## The test: `test/LibTest.asm`
+
+Round trips of awkward lengths (1, 255, 256, 257, 700) at awkward VDC addresses, a zero
+length, and copies that end exactly at the end of VDC RAM or one byte past it. It prints
+`LIBTEST: PASS`, or the number of the first check that failed. It overwrites VDC RAM.
 
 ## Build
 
-With [ACME](https://sourceforge.net/projects/acme-crossass/) 0.97:
+With [ACME](https://sourceforge.net/projects/acme-crossass/) 0.97, from the repository root:
 
 ```bash
-mkdir -p build && acme -f cbm -o build/VDCStash.prg source/VDCStash.asm
+mkdir -p build && acme -f cbm -o build/VDCStashDemo.prg source/VDCStashDemo.asm && acme -f cbm -o build/LibTest.prg test/LibTest.asm
 ```
 
 ## Tested
 
-Tested only in VICE 3.7.1 `x128 -go64` (PAL, VDC revision 2), with both 16 KB and 64 KB VDC
-RAM, and in `x64sc`, where it refuses to run. In VICE, one 9216-byte copy takes 19 to 21
-jiffies each way, about 27 KB/s. VICE models the VDC's busy time, but this has not been
-measured on real hardware.
+Only in VICE 3.7.1:
+
+- **`x128 -go64`** (PAL, VDC revision 2), with both 16 KB and 64 KB of VDC RAM. The demo ran
+  twice per boot, with and without loading it again in between, and LibTest passed.
+- **`x64sc`**, where the demo reports that there is no stash.
+
+Not yet run on real hardware. Detection assumes that a 16 KB VDC in 64 KB mode ignores whole
+address bits, as VICE models it. A different aliasing pattern on real chips could make a
+16 KB VDC read as 64 KB.

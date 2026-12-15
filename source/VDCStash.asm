@@ -8,7 +8,7 @@
 ;   5. draws a hi-res image, stashes it in VDC RAM, wipes it, and copies it back.
 ; Running it a second time (without a reset) shows step 3: the "start over" case.
 ;
-; Assemble: acme -f cbm -o vdcstash.prg vdcstash.asm
+; Build: acme -f cbm -o build/VDCStash.prg source/VDCStash.asm
 ;
 ; The VDC is reached only through two registers: write a register number to $D600, wait for
 ; bit 7 of $D600 (ready), then read or write $D601. Register 31 is the data port; each access

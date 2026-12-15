@@ -1,8 +1,7 @@
 # VDCStash
 
 A standalone C64-mode program that uses a C128's 8563 VDC RAM as a stash, with no
-cartridge. It is a demonstration, not part of the TeensyROM menu: `npm run build:c64` does
-not build it, and no firmware embeds it.
+cartridge. It is a demonstration of the idea, not a library.
 
 Run on a C128 in C64 mode (`GO64`, or hold C= at power-on), it:
 
@@ -24,8 +23,10 @@ The stash always uses 16 KB mode, so it works the same on every C128.
 
 ## Build
 
+With [ACME](https://sourceforge.net/projects/acme-crossass/) 0.97:
+
 ```bash
-acme -f cbm -o vdcstash.prg vdcstash.asm
+mkdir -p build && acme -f cbm -o build/VDCStash.prg source/VDCStash.asm
 ```
 
 ## Tested

@@ -54,6 +54,11 @@ first in 64 KB mode and then in 16 KB mode, and writes the probed bytes back aft
 detection keeps whatever a stash already holds, and a program that is loaded again finds its
 data still there.
 
+**Speed.** On my flat C128 (with its original 16 KB VDC chip), the demo program (below) takes
+about 24 jiffies (0.4 seconds) to either read or write 9,000 bytes. The VDC registers are not
+accessible for DMA writes, so the copy is done at the speed of the CPU. The library therefore
+bitbangs its little heart out at the rate of about 22 KB/sec.
+
 **The library owns the VDC.** Loading the register table resets an 80-column display set up
 before `GO64` to the C128's defaults. An interrupt handler that also uses the VDC must not run
 during a call, because `$D600` holds the selected register between the two halves of an
@@ -90,6 +95,8 @@ mkdir -p build && acme -f cbm -o build/VDCStashDemo.prg source/VDCStashDemo.asm 
 On a real C128 in C64 mode, LibTest passes once the VDC is set up (from a cold start, or after
 `GO64`). That machine is where the never-ready VDC was seen; the time limit that now catches it
 was checked in VICE with the ready bit forced off, not on that machine.
+
+On a real C64, LibTest fails and the demo correctly reports that it is not running on a 128.
 
 In VICE 3.7.1:
 

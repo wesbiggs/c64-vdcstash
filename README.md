@@ -98,7 +98,8 @@ At 8x1 the VDC never makes the CPU wait: those are the loops' own cycle counts. 
 the KERNAL's registers the library sets 8 columns (R1), 1 row (R6) and no attributes (R25 bit 6).
 It leaves the total timing (R0, R4, R5, R7) and the refresh count (R36) as the KERNAL set them,
 because the VDC refreshes its DRAM from them. A monitor on the 80-column port shows one row of 8
-characters. That 9000-byte image should then take about 11-12 jiffies each way instead of 24.
+characters. The demo's 9000-byte image then took 11 jiffies to stash and 12 to restore, instead of
+24, and 6 and 7 at 2 MHz (below).
 
 **2 MHz.** On a C128 in C64 mode, `$D030` bit 0 still switches the CPU to 2 MHz, and copies then
 take about 10.5 and 11.4 µs a byte instead of 20 and 21. At 2 MHz the VIC-IIe fetches no display,
@@ -287,10 +288,12 @@ In VICE 3.7.1:
 Detection assumes that a 16 KB VDC in 64 KB mode ignores whole address bits, as VICE models
 it. A different aliasing pattern on real chips could make a 16 KB VDC read as 64 KB.
 
-The benchmark has run three times on a real C128 (16 KB VDC), including the 2 MHz, screen-on and no-wait
-margin tests; its results are under *Speed*. With the library's 8x1 display, at 1 MHz with the
-screen on, the demo took 11 jiffies to stash the 9000-byte image and 12 to restore it, and the
-packed demo 20 and 14. `vdc_stash_fast` and `vdc_stash_slow` (and so the demos at 2 MHz), and a
-stash left for a minute between two runs of the demo, have yet to run there. The packed copies
-have otherwise run only in the simulator (`tools/vdcsim.py`), not in VICE. RLETest passes there with 16 and 64 KB and
+The benchmark has run three times on a real C128 (16 KB VDC), including the 2 MHz, screen-on and
+no-wait margin tests; its results are under *Speed*. With the library's 8x1 display the demo took
+11 jiffies to stash the 9000-byte image and 12 to restore it at 1 MHz with the screen on, and 6
+and 7 at 2 MHz with `vdc_stash_fast` (its default now). The packed demo took 20 and 14 at 1 MHz.
+A splash left in VDC RAM by one run of the demo came back intact in the next run, a minute later:
+the VDC's DRAM keeps its data with the 8x1 display. The packed demo at 2 MHz has yet to run there,
+and the packed copies have otherwise run only in the simulator (`tools/vdcsim.py`), not in VICE.
+RLETest passes there with 16 and 64 KB and
 VDC busy times from 0 to 90 cycles, the fuzz test with 0 to 40, and LibTest still passes.

@@ -83,7 +83,7 @@ blanked:
 | 8x1 at 2 MHz, 40-column screen on | 10.5 | 11.4 |
 
 The cycles are CIA cycles, so wall time: at 2 MHz the copies take about half as long. A second run
-gave the same numbers to within 1.3 cycles a byte.
+gave the same numbers to within about 1 cycle a byte.
 
 At 8x1 the VDC never makes the CPU wait: those are the loops' own cycle counts. So after loading
 the KERNAL's registers the library sets 8 columns (R1), 1 row (R6) and no attributes (R25 bit 6).
@@ -257,8 +257,9 @@ In VICE 3.7.1:
 Detection assumes that a 16 KB VDC in 64 KB mode ignores whole address bits, as VICE models
 it. A different aliasing pattern on real chips could make a 16 KB VDC read as 64 KB.
 
-The benchmark has run on a real C128 (16 KB VDC); its results are under *Speed*. The 8x1 display,
-the benchmark's 2 MHz and screen-on setups and the no-wait margin test are new since that run. The
+The benchmark has run twice on a real C128 (16 KB VDC), including the 2 MHz, screen-on and no-wait
+margin tests; its results are under *Speed*. The library's own 8x1 display is new since then: the
+demo with it, and a stash left for a minute between two runs of the demo, have yet to run. The
 packed copies and the packed demo have so far run only in the simulator (`tools/vdcsim.py`), not
 on a real C128 or in VICE. RLETest passes there with 16 and 64 KB and
 VDC busy times from 0 to 90 cycles, the fuzz test with 0 to 40, and LibTest still passes.

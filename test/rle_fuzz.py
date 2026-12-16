@@ -7,7 +7,7 @@ that it unpacks (by a separate reference unpacker) to the data, that from_vdc_st
 the data back without writing past it, and that a stream that cannot fit is refused with VDC
 RAM untouched.
 
-    acme -f cbm -l build/RLETest.lbl -o build/RLETest.prg test/RLETest.asm
+    make rletest        (writes build/RLETest.prg and its label file)
     python3 test/rle_fuzz.py [iterations]
 """
 import io

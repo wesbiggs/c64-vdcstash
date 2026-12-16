@@ -1,0 +1,71 @@
+# Builds the programs with ACME 0.97 into build/. `make help` lists the targets.
+
+ACME   ?= acme
+PYTHON ?= python3
+BUILD  := build
+
+LIB     := lib/vdcstash.inc
+RLELIB  := $(LIB) lib/vdcstash_rle.inc
+
+DEMO     := $(BUILD)/VDCStashDemo.prg
+RLEDEMO  := $(BUILD)/VDCStashRLEDemo.prg
+BENCH    := $(BUILD)/VDCBench.prg
+LIBTEST  := $(BUILD)/LibTest.prg
+RLETEST  := $(BUILD)/RLETest.prg
+RLELBL   := $(BUILD)/RLETest.lbl
+PRGS     := $(DEMO) $(RLEDEMO) $(BENCH) $(LIBTEST) $(RLETEST)
+
+.PHONY: all demo rledemo bench libtest rletest test fuzz clean help
+
+all: $(PRGS)
+
+demo: $(DEMO)
+rledemo: $(RLEDEMO)
+bench: $(BENCH)
+libtest: $(LIBTEST)
+rletest: $(RLETEST)
+
+$(BUILD):
+	mkdir -p $@
+
+$(DEMO): source/VDCStashDemo.asm $(LIB) | $(BUILD)
+	$(ACME) -f cbm -o $@ $<
+
+$(RLEDEMO): source/VDCStashRLEDemo.asm source/VDCStashDemo.asm $(RLELIB) | $(BUILD)
+	$(ACME) -f cbm -o $@ $<
+
+$(BENCH): source/VDCBench.asm $(LIB) | $(BUILD)
+	$(ACME) -f cbm -o $@ $<
+
+$(LIBTEST): test/LibTest.asm $(LIB) | $(BUILD)
+	$(ACME) -f cbm -o $@ $<
+
+# The label file is for test/rle_fuzz.py.
+$(RLETEST): test/RLETest.asm $(RLELIB) | $(BUILD)
+	$(ACME) -f cbm -l $(RLELBL) -o $@ $<
+
+# LibTest and RLETest in the simulator (pip install py65), with 16 and 64 KB of VDC RAM.
+# Stops at the first one that does not pass.
+test: $(LIBTEST) $(RLETEST)
+	@for kb in 16 64; do for prg in $^; do \
+	  out=$$($(PYTHON) tools/vdcsim.py --kb $$kb $$prg | sed -n 1p); \
+	  echo "$$kb KB $$prg: $$out"; \
+	  case "$$out" in *pass*) ;; *) exit 1;; esac; \
+	done; done
+
+fuzz: $(RLETEST)
+	$(PYTHON) test/rle_fuzz.py
+
+clean:
+	rm -f $(PRGS) $(RLELBL)
+
+help:
+	@echo "make            all programs, in $(BUILD)/"
+	@echo "make demo       VDCStashDemo.prg"
+	@echo "make rledemo    VDCStashRLEDemo.prg (packed copies)"
+	@echo "make bench      VDCBench.prg"
+	@echo "make libtest    LibTest.prg"
+	@echo "make rletest    RLETest.prg"
+	@echo "make test       LibTest and RLETest in the simulator (pip install py65)"
+	@echo "make fuzz       packed round trips against a Python reference, in the simulator"
+	@echo "make clean      remove what make built"

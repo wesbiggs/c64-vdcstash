@@ -169,20 +169,26 @@ python3 tools/vdcsim.py --kb 64 --busy 0-60 build/RLETest.prg
 python3 test/rle_fuzz.py        # random packed round trips against a reference in Python
 ```
 
-`test/rle_fuzz.py` needs the label file from the build below. It checks the packed stream byte for
+`make test` and `make fuzz` (below) build and run these. `test/rle_fuzz.py` needs the label file
+that `make rletest` writes. It checks the packed stream byte for
 byte against a reference packer, and unpacks it with a separate reference unpacker.
 
 ## Build
 
-With [ACME](https://sourceforge.net/projects/acme-crossass/) 0.97, from the repository root:
+With [ACME](https://sourceforge.net/projects/acme-crossass/) 0.97 and make, from the repository
+root:
 
 ```bash
-mkdir -p build
-for p in source/VDCStashDemo source/VDCStashRLEDemo source/VDCBench test/LibTest; do
-  acme -f cbm -o build/$(basename $p).prg $p.asm
-done
-acme -f cbm -l build/RLETest.lbl -o build/RLETest.prg test/RLETest.asm
+make            # every program, into build/
+make demo       # or one: demo, rledemo, bench, libtest, rletest
+make test       # LibTest and RLETest in the simulator, 16 and 64 KB (pip install py65)
+make fuzz       # test/rle_fuzz.py
+make help       # the list
 ```
+
+`ACME=/path/to/acme make` uses another assembler binary. Without make, each program is one ACME
+call, for example `acme -f cbm -o build/VDCBench.prg source/VDCBench.asm`; RLETest also takes
+`-l build/RLETest.lbl` for the fuzz test.
 
 ## Tested
 

@@ -39,9 +39,10 @@ and fall back to the disk when it is 0.
 - **Registers:** every call changes A, X and Y.
 - **Zero page:** two bytes, `$FB`/`$FC` by default. Define `VDCSTASH_ZP` before the `!source` to
   move them.
-- **Speed:** about 40 cycles a byte on a real C128. The loops need 20 (21 reading); the rest is
-  spent waiting for the VDC's ready bit. In VICE, a 9000-byte hi-res screen takes about a third of
-  a second each way. See *Speed* below, and the benchmark.
+- **Speed:** 20 cycles a byte writing and 21 reading on a real C128, about 50 KB/s, because the
+  library shrinks the VDC's display (see *Speed* below). Define `VDCSTASH_KEEP_DISPLAY` before the
+  `!source` to keep the KERNAL's 80x25 display instead, at about 43 cycles a byte. If a copy loop
+  crosses a page where the library is assembled, each byte costs a cycle more, and ACME warns.
 
 **Detection.** It checks `$D030` for a C128's VIC-IIe before touching `$D600`, which on a C64 is
 a SID mirror. Then it waits, for at most about 0.7 s, for the VDC's ready bit, before and
@@ -50,7 +51,7 @@ mode had set it up, and without the time limit every access waited forever. Then
 a VDC holds what is written to its update address. Then it
 loads the C128 KERNAL's VDC register table (318020-05, `$E2F8`, with its revision and PAL
 patches). Nothing guarantees the VDC was set up before C64 mode, and its DRAM refresh depends
-on its display timing. Last it sizes the RAM. It probes address 0 and each single address bit,
+on its display timing. Then it shrinks the display to 8x1 (below). Last it sizes the RAM. It probes address 0 and each single address bit,
 first in 64 KB mode and then in 16 KB mode, and writes the probed bytes back afterwards. So
 detection keeps whatever a stash already holds, and a program that is loaded again finds its
 data still there.
@@ -64,12 +65,28 @@ That is about 40 CPU cycles a byte, after the 5-6% that badlines take with the s
 1-2% of the KERNAL's interrupt. The copy loops take 20 cycles a byte (21 reading) when the VDC is
 ready every time, so about half the time goes on polling the ready bit: the VDC fits CPU accesses
 between its own display fetches and DRAM refresh, and with the KERNAL's 80x25 display, attributes
-on, it is busy most of each line. A faster CPU loop would only poll more. What can help is making
-the VDC less busy (a smaller display, no attributes), or moving fewer bytes (packed copies, below).
-`source/VDCBench.asm` measures both the waiting and the effect of the display settings.
+on, it is busy most of each line. A faster CPU loop would only poll more.
 
-**The library owns the VDC.** Loading the register table resets an 80-column display set up
-before `GO64` to the C128's defaults. An interrupt handler that also uses the VDC must not run
+The benchmark (below) showed it on the same C128, in cycles a byte with the 40-column screen
+blanked:
+
+| VDC display | Write | Read |
+|---|---|---|
+| KERNAL 80x25, attributes | 42.7 | 43.2 |
+| 80x25, no attributes | 34.0 | 34.5 |
+| 80x1, attributes | 21.4 | 21.5 |
+| 80x1, no attributes | 21.4 | 21.4 |
+| 8x1, no attributes | 20.0 | 21.0 |
+| KERNAL 80x25 at 2 MHz | 25.2 | 27.0 |
+
+At 8x1 the VDC never makes the CPU wait: those are the loops' own cycle counts. So after loading
+the KERNAL's registers the library sets 8 columns (R1), 1 row (R6) and no attributes (R25 bit 6).
+It leaves the total timing (R0, R4, R5, R7) and the refresh count (R36) as the KERNAL set them,
+because the VDC refreshes its DRAM from them. A monitor on the 80-column port shows one row of 8
+characters. That 9000-byte image should then take about 11-12 jiffies each way instead of 24.
+
+**The library owns the VDC.** Loading the register table and shrinking the display replace an
+80-column display set up before `GO64`. An interrupt handler that also uses the VDC must not run
 during a call, because `$D600` holds the selected register between the two halves of an
 access. The KERNAL's own interrupt handler doesn't touch the VDC.
 
@@ -100,11 +117,11 @@ The same calls with run-length packing. Include it after `lib/vdcstash.inc`:
 - **Format:** the unpacked length (2 bytes), then packets. `$00-$7F n`: `n+1` literal bytes follow.
   `$80-$FF n`: the next byte, `n-$80+3` times. Data with no runs grows by 1 byte in 128.
 - **Speed:** the demo's test card packs from 9000 bytes to 2555. Packed copies trade VDC accesses
-  for CPU work, so they pay off only because the VDC is slow. In the simulator (below), with the
-  VDC's busy time set so that a plain copy takes 21-22 jiffies like the real machine, the
-  packed copy restores in about 14 jiffies and stashes in about 20. With no VDC waiting at all,
-  packing is slower than a plain copy. These are simulator numbers: the packed demo on a real C128
-  gives the real ones.
+  for CPU work, so they are faster only while the VDC makes the CPU wait. With the library's small
+  display it does not, and in the simulator with no VDC waiting a packed copy is slower than a plain
+  one (18 and 13 jiffies to stash and restore the test card, against 10 and 11). So use them to
+  fit more into VDC RAM, not for speed. (With the 80x25 display, `VDCSTASH_KEEP_DISPLAY`, the
+  simulator had them faster: 14 jiffies to restore against 21-22.)
 - Unpacking checks the stored length, not the data. Keep a checksum, as the demo does, if a
   damaged stash matters.
 
@@ -125,22 +142,39 @@ image got. Its splash header says `VDCR`, so neither demo restores the other's s
 
 ## The benchmark: `source/VDCBench.asm`
 
-Run on a C128 in C64 mode. It copies 8192 bytes to and from VDC RAM with the screen blanked and
-interrupts off. It times the copies in CIA cycles (wall time at the C64 clock) and prints, for
-five VDC display settings (the KERNAL's 80x25 with attributes, no attributes, one row, one row
-with no attributes, and 8x1):
+Run on a C128 in C64 mode. It copies 8192 bytes to and from VDC RAM with interrupts and sprites
+off, and times the copies in CIA cycles (wall time at the C64 clock, even at 2 MHz). It runs nine
+setups:
+
+1. five VDC display settings at 1 MHz with the 40-column screen blanked: the KERNAL's 80x25 with
+   attributes, no attributes, one row, one row with no attributes, and 8x1 with no attributes
+   (the library's own);
+2. 2 MHz (`$D030` bit 0) with the KERNAL's display and with 8x1, screen still blanked;
+3. 8x1 with the 40-column screen on, at 1 MHz and at 2 MHz. Watch the screen during the last one.
+
+For each setup it prints:
 
 - **write, read:** cycles a byte for the library's copies, and in brackets the failed polls of the
   ready bit a byte, counted in a copy of the loop where each failed poll costs 15 cycles, so 15
-  times the count is about the waiting. (The library's own loop polls every 7 cycles.) With no waiting at all the numbers are
-  20.0 (0.0) and 21.0 (0.0).
+  times the count is about the waiting. (The library's own loop polls every 7 cycles.) With no
+  waiting at all the numbers are 20.0 (0.0) and 21.0 (0.0).
 - **no wait:** cycles a byte for a write loop that never checks the ready bit (14), then how many
-  of the 8192 bytes read back wrong. 0 would mean the VDC keeps up unpolled.
+  of the 8192 bytes read back wrong. 0 means the VDC kept up unpolled.
+- **library copy: n bad!** only if the library's own write and read did not bring all 8192 bytes
+  back.
 
-Then it runs the same at 2 MHz (`$D030` bit 0) with the KERNAL's setting. If the copies are bound
-by the VDC, 2 MHz only adds polls. It overwrites VDC RAM, and sets the KERNAL's display back at
-the end. The display settings change only the visible area and attributes: the total timing
-registers and the refresh count stay as they are, because the VDC refreshes its DRAM from them.
+Last, with 8x1 and the screen blanked, it runs no-wait write loops of about 9, 11, 13 and 14 cycles
+a byte at 1 MHz and at 2 MHz, each with its count of bad bytes. That shows how much margin an
+unpolled write would have.
+
+**2 MHz and the 40-column screen.** As far as I know, the VIC-IIe cannot fetch its display at 2 MHz, so the 40-column
+screen shows garbage while the clock is fast. That is why C128 mode blanks it in FAST. Setup 9
+answers the other half of the question: whether copies still come back intact and how fast they
+run with the screen on at 2 MHz, so that a program could switch to 2 MHz only for the length of a
+copy and accept a flicker. A `library copy: n bad!` line would say it can't.
+
+It overwrites VDC RAM, and leaves the library's own display setting at the end. The display
+settings change only the visible area and attributes, never the total timing or refresh count.
 
 ## The test: `test/LibTest.asm`
 
@@ -208,6 +242,8 @@ In VICE 3.7.1:
 Detection assumes that a 16 KB VDC in 64 KB mode ignores whole address bits, as VICE models
 it. A different aliasing pattern on real chips could make a 16 KB VDC read as 64 KB.
 
-The packed copies, the packed demo and the benchmark have so far run only in the simulator
-(`tools/vdcsim.py`), not on a real C128 or in VICE. RLETest passes there with 16 and 64 KB and
+The benchmark has run on a real C128 (16 KB VDC); its results are under *Speed*. The 8x1 display,
+the benchmark's 2 MHz and screen-on setups and the no-wait margin test are new since that run. The
+packed copies and the packed demo have so far run only in the simulator (`tools/vdcsim.py`), not
+on a real C128 or in VICE. RLETest passes there with 16 and 64 KB and
 VDC busy times from 0 to 90 cycles, the fuzz test with 0 to 40, and LibTest still passes.

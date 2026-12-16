@@ -16,14 +16,16 @@
 ; stash or vdcStart + len runs past the end of VDC RAM. They leave vs_dram, vs_vdc and vs_len as
 ; they were. Every call changes A, X and Y.
 ;
-; Before including, VDCSTASH_ZP may name two free zero-page bytes (default $fb/$fc).
+; Before including, VDCSTASH_ZP may name two free zero-page bytes (default $fb/$fc), and
+; VDCSTASH_KEEP_DISPLAY (any value) keeps the KERNAL's 80x25 display instead of the small one.
 ;
-; Speed: the copy loops take 20 cycles a byte (21 reading) when the VDC is always ready. On a real
-; C128 a copy takes about 40, the rest spent waiting for the VDC's ready bit: source/VDCBench.asm
-; measures it. VICE measures about 27 KB/s at 1 MHz. lib/vdcstash_rle.inc moves fewer bytes.
+; Speed: the copy loops take 20 cycles a byte (21 reading) when the VDC is always ready. With the
+; KERNAL's 80x25 display, attributes on, a real C128 takes about 43: the VDC is busy fetching the
+; display, and the CPU waits for its ready bit. So the library shrinks the display to 8x1 with no
+; attributes, and then a real C128 copies at the loops' own 20 and 21 (source/VDCBench.asm).
 ;
-; The library owns the VDC: it loads the C128 KERNAL's register table, so an 80-column display
-; set up before GO64 is reset to the defaults. An interrupt handler that also uses the VDC must
+; The library owns the VDC: it loads the C128 KERNAL's register table, then shows only one row of
+; 8 characters, so an 80-column display set up before GO64 is gone. An interrupt handler that also uses the VDC must
 ; not run during a call: $D600 holds the selected register between the two halves of an access.
 ;
 ; On a C64, $D600 is a SID mirror. Nothing here touches it until $D030 shows a C128's VIC-IIe.
@@ -143,6 +145,7 @@ to_vdc_stash
         iny
         cpy vs_len
         bne --
+        !if (>.page != >*) | (>.tail != >*) { !warn "vdcstash: a copy loop crosses a page: 1 cycle more a byte" }
 .ok     clc
 .out    rts
 
@@ -173,6 +176,7 @@ from_vdc_stash
         iny
         cpy vs_len
         bne --
+        !if (>.page != >*) | (>.tail != >*) { !warn "vdcstash: a copy loop crosses a page: 1 cycle more a byte" }
 .ok     clc
 .out    rts
 
@@ -352,11 +356,36 @@ vs_probe_lo
 vs_probe_hi
         !byte $00, $00, $00, $00, $00, $00, $00, $00, $00, $01, $02, $04, $08, $10, $20, $40, $80
 
+; The KERNAL's registers, then the small display
+vs_init_regs
+        jsr vs_kernal_regs
+!ifndef VDCSTASH_KEEP_DISPLAY {
+        ; fall through
+} else {
+        rts
+}
+
+; Only 8 columns of 1 row, with no attributes (R1 = 8, R6 = 1, R25 bit 6 off). The VDC then has
+; little display to fetch, and serves every CPU access at once: on a real C128 copies went from
+; about 43 cycles a byte to 20. The total timing (R0, R4, R5, R7) and the refresh count (R36)
+; stay as the KERNAL set them, because the VDC refreshes its DRAM from them.
+vs_small_display
+        ldx #1
+        lda #8
+        jsr vs_set
+        ldx #6
+        lda #1
+        jsr vs_set
+        ldx #25
+        jsr vs_get
+        and #$bf
+        jmp vs_set
+
 ; The C128 KERNAL's VDC table and its two patches, copied from KERNAL 318020-05 at $E2F8.
 ; Nothing guarantees the C128 ran it before entering C64 mode, and the VDC refreshes its DRAM
 ; from its display timing (R36 sets refreshes per line), so every timing register is set here.
-!zone vs_init_regs
-vs_init_regs
+!zone vs_kernal_regs
+vs_kernal_regs
         ldy #0
 -       ldx vs_table,y
         bmi +

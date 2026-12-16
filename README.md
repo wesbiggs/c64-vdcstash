@@ -20,6 +20,11 @@ and fall back to the disk when it is 0.
         ...
         +from_vdc_stash $0000, 8000, $2000    ; vdcStart, len, dramStart
         bcs failed                  ; carry set: nothing was copied
+
+        jsr vdc_stash_fast          ; 2 MHz, 40-column screen blanked
+        +to_vdc_stash   $2000, 8000, $0000    ; half the time
+        +to_vdc_stash   $0400, 1000, $1f40
+        jsr vdc_stash_slow          ; 1 MHz, screen as it was
 ```
 
 | Call | Does |
@@ -28,6 +33,8 @@ and fall back to the disk when it is 0.
 | `to_vdc_stash` | Copies `vs_len` bytes from C64 memory at `vs_dram` to VDC RAM at `vs_vdc`. |
 | `from_vdc_stash` | Copies `vs_len` bytes from VDC RAM at `vs_vdc` to C64 memory at `vs_dram`. |
 | `vdc_stash_init` | Detects and sets up again. `vdc_stash_size_kb` does this once by itself. |
+| `vdc_stash_fast` | Blanks the 40-column screen and switches to 2 MHz, so the copies that follow take half the time. Does nothing when there is no stash, or when already fast. |
+| `vdc_stash_slow` | Switches back to 1 MHz and turns the screen back on as `vdc_stash_fast` found it. Does nothing when not fast. |
 | `+to_vdc_stash dram, len, vdc` | Sets the three parameters from constants and calls `to_vdc_stash`. |
 | `+from_vdc_stash vdc, len, dram` | Sets the three parameters from constants and calls `from_vdc_stash`. |
 
@@ -40,7 +47,8 @@ and fall back to the disk when it is 0.
 - **Zero page:** two bytes, `$FB`/`$FC` by default. Define `VDCSTASH_ZP` before the `!source` to
   move them.
 - **Speed:** 20 cycles a byte writing and 21 reading on a real C128, about 50 KB/s, because the
-  library shrinks the VDC's display (see *Speed* below). Define `VDCSTASH_KEEP_DISPLAY` before the
+  library shrinks the VDC's display (see *Speed* below). Between `vdc_stash_fast` and
+  `vdc_stash_slow` it is twice that. Define `VDCSTASH_KEEP_DISPLAY` before the
   `!source` to keep the KERNAL's 80x25 display instead, at about 43 cycles a byte. If a copy loop
   crosses a page where the library is assembled, each byte costs a cycle more, and ACME warns.
 
@@ -91,6 +99,20 @@ It leaves the total timing (R0, R4, R5, R7) and the refresh count (R36) as the K
 because the VDC refreshes its DRAM from them. A monitor on the 80-column port shows one row of 8
 characters. That 9000-byte image should then take about 11-12 jiffies each way instead of 24.
 
+**2 MHz.** On a C128 in C64 mode, `$D030` bit 0 still switches the CPU to 2 MHz, and copies then
+take about 10.5 and 11.4 µs a byte instead of 20 and 21. At 2 MHz the VIC-IIe fetches no display,
+so the 40-column screen shows garbage; it costs no speed to leave it on, but it looks broken. So
+`vdc_stash_fast` blanks it, and **a program that wants the screen on during copies has to stay at
+1 MHz**: don't call `vdc_stash_fast`, and copies run at 20 and 21 cycles a byte, about 6% more
+with the screen's badlines.
+
+- Bracket several copies with one `vdc_stash_fast` and one `vdc_stash_slow`. Each switches in the
+  bottom border, so no garbage frame shows, and so each can wait for up to one frame (1/60 s).
+- The screen is blank in between, sprites included. Interrupts may stay on: the CIAs, and so the
+  KERNAL's jiffy clock, still run at 1 MHz. A raster interrupt that changes `$D011` in between
+  would undo the blanking.
+- The benchmark measured 2 MHz with interrupts and sprites off.
+
 **The library owns the VDC.** Loading the register table and shrinking the display replace an
 80-column display set up before `GO64`. An interrupt handler that also uses the VDC must not run
 during a call, because `$D600` holds the selected register between the two halves of an
@@ -124,8 +146,8 @@ The same calls with run-length packing. Include it after `lib/vdcstash.inc`:
   `$80-$FF n`: the next byte, `n-$80+3` times. Data with no runs grows by 1 byte in 128.
 - **Speed:** the demo's test card packs from 9000 bytes to 2555. Packed copies trade VDC accesses
   for CPU work, so they are faster only while the VDC makes the CPU wait. With the library's small
-  display it does not, and in the simulator with no VDC waiting a packed copy is slower than a plain
-  one (18 and 13 jiffies to stash and restore the test card, against 10 and 11). So use them to
+  display it does not: on the C128 at 1 MHz the packed demo took 20 and 14 jiffies to stash and
+  restore the test card, against 11 and 12 for plain copies. So use them to
   fit more into VDC RAM, not for speed. (With the 80x25 display, `VDCSTASH_KEEP_DISPLAY`, the
   simulator had them faster: 14 jiffies to restore against 21-22.)
 - Unpacking checks the stored length, not the data. Keep a checksum, as the demo does, if a
@@ -143,7 +165,11 @@ Run it on a C128 in C64 mode. It:
    the bitmap and colors (9000 bytes) with a small header, wipes the screen, copies the card
    back and compares checksums.
 
-`source/VDCStashRLEDemo.asm` builds the same demo with packed copies. It also prints how small the
+It copies the image at 2 MHz with the screen blanked, so the image goes blank while it copies.
+`make slowdemo` builds `VDCStashSlowDemo.prg`, the same at 1 MHz with the screen on
+(`-DVDCSTASH_DEMO_SLOW=1`).
+
+`source/VDCStashRLEDemo.asm` builds the same demo with packed copies, at 2 MHz too. It also prints how small the
 image got. Its splash header says `VDCR`, so neither demo restores the other's splash.
 
 ## The benchmark: `source/VDCBench.asm`
@@ -180,9 +206,9 @@ unpolled write would have.
 - **2 MHz does not need the 40-column screen blanked for the copies.** With the screen on, 2 MHz
   copies ran exactly as fast as blanked, and came back intact. At 1 MHz the screen costs the usual
   6-7% for badlines; at 2 MHz the VIC-IIe fetches no display, so it costs nothing. As far as I know
-  the 40-column screen shows garbage for as long as the clock is fast, which is why C128 mode
-  blanks it in FAST. So a program can switch to 2 MHz for the length of a copy, and accept a
-  flicker of garbage or blank the screen first. The benchmark ran with interrupts and sprites off.
+  the 40-column screen shows garbage for as long as the clock is fast (it did on the C128), which
+  is why C128 mode blanks it in FAST. The library's `vdc_stash_fast` blanks it. The benchmark ran
+  with interrupts and sprites off.
 - **Unpolled writes are not worth it.** At 1 MHz a write every 13 cycles or more read back
   intact, every 11 lost about a quarter of the bytes, and every 9 most of them. At 2 MHz every
   no-wait loop lost most of its bytes, even at 7.3 µs a byte. A polled copy at 2 MHz, at 10.5 µs a
@@ -194,7 +220,9 @@ settings change only the visible area and attributes, never the total timing or 
 ## The test: `test/LibTest.asm`
 
 Round trips of awkward lengths (1, 255, 256, 257, 700) at awkward VDC addresses, a zero
-length, and copies that end exactly at the end of VDC RAM or one byte past it. It prints
+length, copies that end exactly at the end of VDC RAM or one byte past it, and a copy between
+`vdc_stash_fast` and `vdc_stash_slow`, which must set and clear 2 MHz and blank and restore the
+screen, also when called twice. It prints
 `LIBTEST: PASS`, or the number of the first check that failed. It overwrites VDC RAM.
 
 ## The test: `test/RLETest.asm`
@@ -230,7 +258,7 @@ root:
 
 ```bash
 make            # every program, into build/
-make demo       # or one: demo, rledemo, bench, libtest, rletest
+make demo       # or one: demo, slowdemo, rledemo, bench, libtest, rletest
 make test       # LibTest and RLETest in the simulator, 16 and 64 KB (pip install py65)
 make fuzz       # test/rle_fuzz.py
 make help       # the list
@@ -258,8 +286,9 @@ Detection assumes that a 16 KB VDC in 64 KB mode ignores whole address bits, as 
 it. A different aliasing pattern on real chips could make a 16 KB VDC read as 64 KB.
 
 The benchmark has run twice on a real C128 (16 KB VDC), including the 2 MHz, screen-on and no-wait
-margin tests; its results are under *Speed*. The library's own 8x1 display is new since then: the
-demo with it, and a stash left for a minute between two runs of the demo, have yet to run. The
-packed copies and the packed demo have so far run only in the simulator (`tools/vdcsim.py`), not
-on a real C128 or in VICE. RLETest passes there with 16 and 64 KB and
+margin tests; its results are under *Speed*. With the library's 8x1 display, at 1 MHz with the
+screen on, the demo took 11 jiffies to stash the 9000-byte image and 12 to restore it, and the
+packed demo 20 and 14. `vdc_stash_fast` and `vdc_stash_slow` (and so the demos at 2 MHz), and a
+stash left for a minute between two runs of the demo, have yet to run there. The packed copies
+have otherwise run only in the simulator (`tools/vdcsim.py`), not in VICE. RLETest passes there with 16 and 64 KB and
 VDC busy times from 0 to 90 cycles, the fuzz test with 0 to 40, and LibTest still passes.

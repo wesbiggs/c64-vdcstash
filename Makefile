@@ -8,18 +8,20 @@ LIB     := lib/vdcstash.inc
 RLELIB  := $(LIB) lib/vdcstash_rle.inc
 
 DEMO     := $(BUILD)/VDCStashDemo.prg
+SLOWDEMO := $(BUILD)/VDCStashSlowDemo.prg
 RLEDEMO  := $(BUILD)/VDCStashRLEDemo.prg
 BENCH    := $(BUILD)/VDCBench.prg
 LIBTEST  := $(BUILD)/LibTest.prg
 RLETEST  := $(BUILD)/RLETest.prg
 RLELBL   := $(BUILD)/RLETest.lbl
-PRGS     := $(DEMO) $(RLEDEMO) $(BENCH) $(LIBTEST) $(RLETEST)
+PRGS     := $(DEMO) $(SLOWDEMO) $(RLEDEMO) $(BENCH) $(LIBTEST) $(RLETEST)
 
-.PHONY: all demo rledemo bench libtest rletest test fuzz clean help
+.PHONY: all demo slowdemo rledemo bench libtest rletest test fuzz clean help
 
 all: $(PRGS)
 
 demo: $(DEMO)
+slowdemo: $(SLOWDEMO)
 rledemo: $(RLEDEMO)
 bench: $(BENCH)
 libtest: $(LIBTEST)
@@ -30,6 +32,10 @@ $(BUILD):
 
 $(DEMO): source/VDCStashDemo.asm $(LIB) | $(BUILD)
 	$(ACME) -f cbm -o $@ $<
+
+# The demo at 1 MHz with the screen on
+$(SLOWDEMO): source/VDCStashDemo.asm $(LIB) | $(BUILD)
+	$(ACME) -f cbm -DVDCSTASH_DEMO_SLOW=1 -o $@ $<
 
 $(RLEDEMO): source/VDCStashRLEDemo.asm source/VDCStashDemo.asm $(RLELIB) | $(BUILD)
 	$(ACME) -f cbm -o $@ $<
@@ -61,7 +67,8 @@ clean:
 
 help:
 	@echo "make            all programs, in $(BUILD)/"
-	@echo "make demo       VDCStashDemo.prg"
+	@echo "make demo       VDCStashDemo.prg (copies at 2 MHz, screen blanked)"
+	@echo "make slowdemo   VDCStashSlowDemo.prg (copies at 1 MHz, screen on)"
 	@echo "make rledemo    VDCStashRLEDemo.prg (packed copies)"
 	@echo "make bench      VDCBench.prg"
 	@echo "make libtest    LibTest.prg"

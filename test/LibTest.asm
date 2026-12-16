@@ -145,6 +145,39 @@ Main    lda #0
         +to_vdc_stash Src, 1, $4000
         +fail_if_cc
 +
+        ; fast blanks the screen and sets 2 MHz; slow puts both back, and a copy works between
+        +check 12
+        lda $d011
+        and #$7f
+        sta D011
+        jsr vdc_stash_fast
+        lda $d030
+        and #$01
+        beq .bad12
+        lda $d011
+        and #$10
+        bne .bad12
+        jsr vdc_stash_fast      ; a second call changes nothing
+        lda #1
+        ldx #0
+        ldy #$12
+        jsr RoundTrip
+        +fail_if_cs
+        +check 13
+        jsr vdc_stash_slow
+        lda $d030
+        and #$01
+        bne .bad12
+        lda $d011
+        and #$7f
+        cmp D011
+        bne .bad12
+        jsr vdc_stash_slow      ; and so does a second slow
+        lda $d030
+        and #$01
+        beq +
+.bad12  jmp Fail
++
         lda #<MsgPass
         ldy #>MsgPass
         jmp Print
@@ -281,4 +314,5 @@ MsgFail !pet "libtest: fail at check ", 0
 Kb      !byte 0
 CheckNo !byte 0
 Tmp     !byte 0
+D011    !byte 0
 Count   !word 0

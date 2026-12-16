@@ -4,6 +4,11 @@
 ; RAM (RUN it twice without a reset to see that), shows that a copy past the end of VDC RAM is
 ; refused, then draws a hi-res image, stashes it, wipes it and copies it back.
 ;
+; It copies the image at 2 MHz with the 40-column screen blanked (vdc_stash_fast), the fastest
+; way: the image goes blank while it copies. Built with VDCSTASH_DEMO_SLOW defined (for example
+; acme -DVDCSTASH_DEMO_SLOW=1 ...) it copies at 1 MHz with the screen on instead: at 2 MHz the
+; screen shows garbage, so a program that keeps it on has to stay at 1 MHz.
+;
 ; With VDCSTASH_DEMO_RLE defined (source/VDCStashRLEDemo.asm does that) it stashes the image
 ; packed, with lib/vdcstash_rle.inc, and says how small it got.
 ;
@@ -187,20 +192,39 @@ NoOldStash
         jsr SumMatches
         jmp PrintMatch
 
-!ifndef VDCSTASH_DEMO_RLE {
+; The image's copies, at 2 MHz with the screen blanked unless built with VDCSTASH_DEMO_SLOW
 StashSplash
+        jsr Fast
+        jsr StashCopies
+        jmp Slow
+
+RestoreSplash
+        jsr Fast
+        jsr RestoreCopies
+        jmp Slow
+
+!ifndef VDCSTASH_DEMO_SLOW {
+Fast = vdc_stash_fast
+Slow = vdc_stash_slow
+} else {
+Fast    rts
+Slow    rts
+}
+
+!ifndef VDCSTASH_DEMO_RLE {
+StashCopies
         +to_vdc_stash Bitmap, BitmapLen, VBitmap
         +to_vdc_stash ScreenRAM, ScreenLen, VScreen
         rts
 
-RestoreSplash
+RestoreCopies
         +from_vdc_stash VBitmap, BitmapLen, Bitmap
         +from_vdc_stash VScreen, ScreenLen, ScreenRAM
         rts
 } else {
 ; Two streams back to back: the colors' starts at the bitmap's address plus its packed size.
 ; Packed = both sizes.
-StashSplash
+StashCopies
         +to_vdc_stash_rle Bitmap, BitmapLen, VBitmap
         lda vs_packed
         sta Packed
@@ -217,7 +241,7 @@ StashSplash
         sta Packed+1
         rts
 
-RestoreSplash
+RestoreCopies
         +from_vdc_stash_rle VBitmap, BitmapLen, Bitmap
         bcs +
         jsr ScreenStream
@@ -701,7 +725,13 @@ MsgFound    !pet "splash found from an earlier run.", 13, "restoring it...", 13,
 MsgOld      !pet "earlier splash restored in ", 0
 MsgRangeOK  !pet "copy past the end refused, as it should.", 13, 0
 MsgRangeBad !pet "copy past the end was not refused!", 13, 0
-MsgSplash   !pet 13, "stashing a hi-res image (9000 bytes)...", 13, 0
+!ifndef VDCSTASH_DEMO_SLOW {
+MsgSplash   !pet 13, "stashing a hi-res image (9000 bytes)", 13
+            !pet "at 2 mhz, the screen blank meanwhile...", 13, 0
+} else {
+MsgSplash   !pet 13, "stashing a hi-res image (9000 bytes)", 13
+            !pet "at 1 mhz, the screen on...", 13, 0
+}
 MsgStashed  !pet "stashed in ", 0
 MsgRestored !pet "restored in ", 0
 MsgJiffies  !pet " jiffies (1/60 s)", 13, 0

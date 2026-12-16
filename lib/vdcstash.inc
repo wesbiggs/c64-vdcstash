@@ -8,6 +8,9 @@
 ;   to_vdc_stash        copy vs_len bytes from C64 memory at vs_dram to VDC RAM at vs_vdc
 ;   from_vdc_stash      copy vs_len bytes from VDC RAM at vs_vdc to C64 memory at vs_dram
 ;   vdc_stash_init      detect and set up again (vdc_stash_size_kb does this once by itself)
+;   vdc_stash_fast      2 MHz, with the 40-column screen blanked, until vdc_stash_slow: copies
+;                       in between take half the time. Does nothing without a stash.
+;   vdc_stash_slow      back to 1 MHz and the screen as it was
 ;
 ;   +to_vdc_stash   dramStart, len, vdcStart
 ;   +from_vdc_stash vdcStart, len, dramStart
@@ -180,7 +183,54 @@ from_vdc_stash
 .ok     clc
 .out    rts
 
+; 2 MHz ($D030 bit 0) with the 40-column screen blanked ($D011 bit 4), for one or more copies.
+; At 2 MHz the VIC-IIe fetches no display and the screen shows garbage, so it is blanked; with it
+; on, copies are just as fast but the garbage shows. A program that wants the screen on stays at
+; 1 MHz and does not call this. Both switch in the bottom border, so no garbage frame shows; each
+; can wait for up to one frame. Interrupts may stay on: the CIAs, and so the KERNAL's jiffy clock,
+; still run at 1 MHz.
+!zone vdc_stash_fast
+vdc_stash_fast
+        lda vs_fast
+        bne .out                ; already fast: keep the $D011 saved the first time
+        jsr vdc_stash_size_kb
+        beq .out                ; no C128 (or no VDC): leave the machine alone
+        jsr vs_border_wait
+        lda $d011
+        and #$7f                ; bit 7 would set the raster compare
+        sta vs_d011
+        and #$ef                ; blank
+        sta $d011
+        lda $d030
+        ora #$01
+        sta $d030
+        inc vs_fast
+.out    rts
+
+!zone vdc_stash_slow
+vdc_stash_slow
+        lda vs_fast
+        beq .out
+        lda $d030
+        and #$fe
+        sta $d030
+        jsr vs_border_wait
+        lda vs_d011
+        sta $d011
+        lda #0
+        sta vs_fast
+.out    rts
+
 ; ------------------------------------------------------------------------------ internal
+
+; Until the raster is below the display window (line 251 on, or past 255)
+vs_border_wait
+-       lda $d011
+        bmi +
+        lda $d012
+        cmp #251
+        bcc -
++       rts
 
 ; Carry set if there is no stash or vs_vdc + vs_len passes the end of VDC RAM. Otherwise points
 ; vs_ptr at vs_dram and the VDC's update address at vs_vdc, with R31 selected.
@@ -422,6 +472,8 @@ vs_dram         !word 0         ; C64 address
 vs_vdc          !word 0         ; VDC address
 vs_len          !word 0         ; byte count
 vs_kb           !byte $80       ; 0, 16 or 64 once detected
+vs_fast         !byte 0         ; 1 between vdc_stash_fast and vdc_stash_slow
+vs_d011         !byte 0         ; $D011 as vdc_stash_fast found it
 vs_end          !byte 0, 0, 0
 vs_count        !byte 0
 vs_fail         !byte 0

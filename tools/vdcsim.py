@@ -11,9 +11,10 @@ command line, not the 8563's, so cycle counts from here say nothing about real h
 
 Modeled: VDC registers and 16 or 64 KB of VDC RAM ($D600/$D601) with a ready bit that drops for a
 random number of cycles after each data access; a write while not ready is lost. $D030 reads as
-a C128's. CIA 2 timers A and B (free-running, B counting A's underflows), the raster in $D011/
-$D012, and the jiffy clock at $A1/$A2, all from the cycle count. CHROUT prints, and GETIN answers RETURN. Everything else
-is plain RAM: no ROMs, no interrupts.
+a C128's (2 MHz is only a bit there: the clock does not change). CIA 2 timers A and B
+(free-running, B counting A's underflows), the raster in $D011/$D012, and the jiffy clock at
+$A1/$A2, all from the cycle count. CHROUT prints, and GETIN answers RETURN. Everything else is
+plain RAM: no ROMs, no interrupts.
 """
 import argparse
 import random
@@ -147,7 +148,9 @@ def machine(prg_path, kb=16, busy=(0, 40), seed=1, out=sys.stdout):
     mem.subscribe_to_write([0xD600], vdc.write_select)
     mem.subscribe_to_read([0xD601], vdc.read_data)
     mem.subscribe_to_write([0xD601], vdc.write_data)
-    mem.subscribe_to_read([0xD030], lambda _: 0xFC)
+    d030 = [0]                      # bits 0-1 writable: 2 MHz (not modeled beyond the bit), test
+    mem.subscribe_to_write([0xD030], lambda _, v: d030.__setitem__(0, v & 3))
+    mem.subscribe_to_read([0xD030], lambda _: 0xFC | d030[0])
 
     timers = CIA2Timers(cpu)
     mem.subscribe_to_write([0xDD0E], timers.write_cra)

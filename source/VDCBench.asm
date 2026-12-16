@@ -5,7 +5,9 @@
 ;
 ;   write, read    cycles a byte for the library's own to_vdc_stash and from_vdc_stash
 ;   (n)            failed polls of the ready bit a byte, from a copy of the same loops that
-;                  counts them. A failed poll costs 7 cycles, so 7 * n is the waiting.
+;                  counts them. In that counting loop a failed poll costs 15 cycles (BIT, BMI,
+;                  INC, BNE), so 15 * n is about the waiting: write minus 20, read minus 21.
+;                  The library's own loop polls every 7 cycles, so it waits in steps of 7.
 ;   no wait        cycles a byte for a write loop that never checks the ready bit, then how many
 ;                  of the 8192 bytes read back wrong. 0 bad means the VDC keeps up unpolled.
 ;

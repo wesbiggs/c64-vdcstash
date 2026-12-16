@@ -131,7 +131,8 @@ five VDC display settings (the KERNAL's 80x25 with attributes, no attributes, on
 with no attributes, and 8x1):
 
 - **write, read:** cycles a byte for the library's copies, and in brackets the failed polls of the
-  ready bit a byte. Each failed poll costs 7 cycles. With no waiting at all the numbers are
+  ready bit a byte, counted in a copy of the loop where each failed poll costs 15 cycles, so 15
+  times the count is about the waiting. (The library's own loop polls every 7 cycles.) With no waiting at all the numbers are
   20.0 (0.0) and 21.0 (0.0).
 - **no wait:** cycles a byte for a write loop that never checks the ready bit (14), then how many
   of the 8192 bytes read back wrong. 0 would mean the VDC keeps up unpolled.

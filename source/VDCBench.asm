@@ -28,6 +28,7 @@
 !cpu 6502
 
 CHROUT  = $ffd2
+GETIN   = $ffe4
 Ptr     = $fd
 Buf     = $4000             ; 8192 bytes of pattern
 Buf2    = $6000             ; read back here
@@ -168,6 +169,13 @@ Main    lda #<MsgTitle
         lda Row
         cmp #NROWS
         bne -
+        lda #<MsgKey            ; the margin on a screen of its own
+        ldy #>MsgKey
+        jsr Print
+        lda #0
+        sta $c6                 ; forget keys pressed while it measured
+-       jsr GETIN
+        beq -
         jmp ReportMargin
 
 ; A = 0: blank the 40-column screen, else show it. Then wait for the next frame to start, so a
@@ -815,12 +823,13 @@ MsgNone  !pet "no vdc stash.", 13, 0
 MsgWait  !pet "measuring. the screen goes blank, then", 13
          !pet "comes back for the last two setups:", 13
          !pet "watch it during the 2 mhz one.", 13, 0
-MsgHead  !pet 13, "cia cycles a byte (failed polls a byte)", 13
+MsgHead  !pet 147, "cia cycles a byte (failed polls a byte)", 13
          !pet " write     read      no wait", 13, 0
 MsgBad   !pet " bad", 13, 0
 MsgPolled !pet " library copy: ", 0
 MsgBadBang !pet " bad!", 13, 0
-MsgMargin !pet 13, "no-wait writes, 8x1: cycles a byte and", 13
+MsgKey   !pet "press a key for the no-wait results.", 0
+MsgMargin !pet 147, "no-wait writes, 8x1: cycles a byte and", 13
          !pet "bad bytes, at 1 mhz | at 2 mhz", 13, 0
 
 ; The setups: VDC display (see Display), 2 MHz, 40-column screen on

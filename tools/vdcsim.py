@@ -12,7 +12,7 @@ command line, not the 8563's, so cycle counts from here say nothing about real h
 Modeled: VDC registers and 16 or 64 KB of VDC RAM ($D600/$D601) with a ready bit that drops for a
 random number of cycles after each data access; a write while not ready is lost. $D030 reads as
 a C128's. CIA 2 timers A and B (free-running, B counting A's underflows), the raster in $D011/
-$D012, and the jiffy clock at $A1/$A2, all from the cycle count. CHROUT prints. Everything else
+$D012, and the jiffy clock at $A1/$A2, all from the cycle count. CHROUT prints, and GETIN answers RETURN. Everything else
 is plain RAM: no ROMs, no interrupts.
 """
 import argparse
@@ -23,6 +23,7 @@ from py65.devices.mpu6502 import MPU
 from py65.memory import ObservableMemory
 
 CHROUT = 0xFFD2
+GETIN = 0xFFE4                      # answers RETURN at once
 DONE = 0xFFF0                       # the program's final RTS lands here
 
 
@@ -107,6 +108,8 @@ class CIA2Timers:
 def petscii(c):
     if c == 13:
         return "\n"
+    if c == 147:
+        return "\n[clear screen]\n"
     if 0x41 <= c <= 0x5A:
         return chr(c + 0x20)
     if 0xC1 <= c <= 0xDA:
@@ -163,6 +166,7 @@ def machine(prg_path, kb=16, busy=(0, 40), seed=1, out=sys.stdout):
     for i, b in enumerate(body):
         mem[load_addr + i] = b
     mem[CHROUT] = 0x60              # RTS
+    mem[GETIN] = 0x60
     mem[0x01] = 0x37
 
     mpu = MPU(memory=mem, pc=start)
@@ -182,6 +186,10 @@ def call(mpu, address, max_cycles=200_000_000):
     while mpu.pc != DONE:
         if mpu.pc == CHROUT:
             mpu.out.write(petscii(mpu.a))
+        elif mpu.pc == GETIN:
+            mpu.out.write("\n[a key]\n")
+            mpu.a = 13
+            mpu.p &= ~mpu.ZERO
         mpu.step()
         if mpu.processorCycles > limit:
             raise RuntimeError("no return after %d cycles, PC=$%04X" % (max_cycles, mpu.pc))

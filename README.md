@@ -77,7 +77,13 @@ blanked:
 | 80x1, attributes | 21.4 | 21.5 |
 | 80x1, no attributes | 21.4 | 21.4 |
 | 8x1, no attributes | 20.0 | 21.0 |
+| 8x1, 40-column screen on | 21.3 | 22.4 |
 | KERNAL 80x25 at 2 MHz | 25.2 | 27.0 |
+| 8x1 at 2 MHz | 10.5 | 11.4 |
+| 8x1 at 2 MHz, 40-column screen on | 10.5 | 11.4 |
+
+The cycles are CIA cycles, so wall time: at 2 MHz the copies take about half as long. A second run
+gave the same numbers to within 1.3 cycles a byte.
 
 At 8x1 the VDC never makes the CPU wait: those are the loops' own cycle counts. So after loading
 the KERNAL's registers the library sets 8 columns (R1), 1 row (R6) and no attributes (R25 bit 6).
@@ -167,11 +173,20 @@ Last, with 8x1 and the screen blanked, it runs no-wait write loops of about 9, 1
 a byte at 1 MHz and at 2 MHz, each with its count of bad bytes. That shows how much margin an
 unpolled write would have.
 
-**2 MHz and the 40-column screen.** As far as I know, the VIC-IIe cannot fetch its display at 2 MHz, so the 40-column
-screen shows garbage while the clock is fast. That is why C128 mode blanks it in FAST. Setup 9
-answers the other half of the question: whether copies still come back intact and how fast they
-run with the screen on at 2 MHz, so that a program could switch to 2 MHz only for the length of a
-copy and accept a flicker. A `library copy: n bad!` line would say it can't.
+**What it found** (on the same C128, results under *Speed*):
+
+- At 8x1 the VDC never makes the CPU wait at 1 MHz, and hardly at 2 MHz (10.5 against the
+  loop's 10.0).
+- **2 MHz does not need the 40-column screen blanked for the copies.** With the screen on, 2 MHz
+  copies ran exactly as fast as blanked, and came back intact. At 1 MHz the screen costs the usual
+  6-7% for badlines; at 2 MHz the VIC-IIe fetches no display, so it costs nothing. As far as I know
+  the 40-column screen shows garbage for as long as the clock is fast, which is why C128 mode
+  blanks it in FAST. So a program can switch to 2 MHz for the length of a copy, and accept a
+  flicker of garbage or blank the screen first. The benchmark ran with interrupts and sprites off.
+- **Unpolled writes are not worth it.** At 1 MHz a write every 13 cycles or more read back
+  intact, every 11 lost about a quarter of the bytes, and every 9 most of them. At 2 MHz every
+  no-wait loop lost most of its bytes, even at 7.3 µs a byte. A polled copy at 2 MHz, at 10.5 µs a
+  byte, is both faster and safe.
 
 It overwrites VDC RAM, and leaves the library's own display setting at the end. The display
 settings change only the visible area and attributes, never the total timing or refresh count.

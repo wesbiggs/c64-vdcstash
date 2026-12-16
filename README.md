@@ -147,11 +147,16 @@ The same calls with run-length packing. Include it after `lib/vdcstash.inc`:
 - **Format:** the unpacked length (2 bytes), then packets. `$00-$7F n`: `n+1` literal bytes follow.
   `$80-$FF n`: the next byte, `n-$80+3` times. Data with no runs grows by 1 byte in 128.
 - **Speed:** the demo's test card packs from 9000 bytes to 2555. Packed copies trade VDC accesses
-  for CPU work, so they are faster only while the VDC makes the CPU wait. With the library's small
-  display it does not: on the C128 at 1 MHz the packed demo took 20 and 14 jiffies to stash and
-  restore the test card, against 11 and 12 for plain copies. So use them to
-  fit more into VDC RAM, not for speed. (With the 80x25 display, `VDCSTASH_KEEP_DISPLAY`, the
-  simulator had them faster: 14 jiffies to restore against 21-22.)
+  for CPU work. On the C128, stashing and restoring the test card took, in jiffies:
+
+  | | Plain stash | Plain restore | Packed stash | Packed restore |
+  |---|---|---|---|---|
+  | 1 MHz, screen on | 11 | 12 | 20 | 14 |
+  | 2 MHz, `vdc_stash_fast` | 6 | 7 | 10 | 7 |
+
+  At 2 MHz the CPU work halves too, so a packed restore is as fast as a plain one, and only the
+  stash costs more. A program that stashes once and restores often loses nothing, and fits about
+  three times as much into VDC RAM (for data like this test card).
 - Unpacking checks the stored length, not the data. Keep a checksum, as the demo does, if a
   damaged stash matters.
 
@@ -291,9 +296,9 @@ it. A different aliasing pattern on real chips could make a 16 KB VDC read as 64
 The benchmark has run three times on a real C128 (16 KB VDC), including the 2 MHz, screen-on and
 no-wait margin tests; its results are under *Speed*. With the library's 8x1 display the demo took
 11 jiffies to stash the 9000-byte image and 12 to restore it at 1 MHz with the screen on, and 6
-and 7 at 2 MHz with `vdc_stash_fast` (its default now). The packed demo took 20 and 14 at 1 MHz.
+and 7 at 2 MHz with `vdc_stash_fast` (its default now). The packed demo took 20 and 14 at 1 MHz, and 10 and 7 at 2 MHz.
 A splash left in VDC RAM by one run of the demo came back intact in the next run, a minute later:
-the VDC's DRAM keeps its data with the 8x1 display. The packed demo at 2 MHz has yet to run there,
-and the packed copies have otherwise run only in the simulator (`tools/vdcsim.py`), not in VICE.
+the VDC's DRAM keeps its data with the 8x1 display. The packed copies have otherwise run only in
+the simulator (`tools/vdcsim.py`), not in VICE.
 RLETest passes there with 16 and 64 KB and
 VDC busy times from 0 to 90 cycles, the fuzz test with 0 to 40, and LibTest still passes.

@@ -90,8 +90,9 @@ blanked:
 | 8x1 at 2 MHz | 10.5 | 11.4 |
 | 8x1 at 2 MHz, 40-column screen on | 10.5 | 11.4 |
 
-The cycles are CIA cycles, so wall time: at 2 MHz the copies take about half as long. A second run
-gave the same numbers to within about 1 cycle a byte.
+The cycles are CIA cycles, so wall time: at 2 MHz the copies take about half as long. Two more runs
+gave the same numbers to within about 1 cycle a byte, and in all three every one of the library's
+copies came back intact, in every setup.
 
 At 8x1 the VDC never makes the CPU wait: those are the loops' own cycle counts. So after loading
 the KERNAL's registers the library sets 8 columns (R1), 1 row (R6) and no attributes (R25 bit 6).
@@ -209,10 +210,11 @@ unpolled write would have.
   the 40-column screen shows garbage for as long as the clock is fast (it did on the C128), which
   is why C128 mode blanks it in FAST. The library's `vdc_stash_fast` blanks it. The benchmark ran
   with interrupts and sprites off.
-- **Unpolled writes are not worth it.** At 1 MHz a write every 13 cycles or more read back
-  intact, every 11 lost about a quarter of the bytes, and every 9 most of them. At 2 MHz every
-  no-wait loop lost most of its bytes, even at 7.3 µs a byte. A polled copy at 2 MHz, at 10.5 µs a
-  byte, is both faster and safe.
+- **Unpolled writes are not safe.** At 1 MHz the simple 14-cycle loop read back intact in all
+  three runs, but the unrolled 13-cycle loop was intact in one run and lost 3128 of 8192 bytes in
+  the next; at 11 cycles it lost 1917 and then 4797, at 9 most of them. So there is no dependable
+  margin. At 2 MHz every no-wait loop lost most of its bytes, even at 7.3 µs a byte. A polled copy
+  at 2 MHz, at 10.5 µs a byte, is both faster and safe.
 
 It overwrites VDC RAM, and leaves the library's own display setting at the end. The display
 settings change only the visible area and attributes, never the total timing or refresh count.
@@ -285,7 +287,7 @@ In VICE 3.7.1:
 Detection assumes that a 16 KB VDC in 64 KB mode ignores whole address bits, as VICE models
 it. A different aliasing pattern on real chips could make a 16 KB VDC read as 64 KB.
 
-The benchmark has run twice on a real C128 (16 KB VDC), including the 2 MHz, screen-on and no-wait
+The benchmark has run three times on a real C128 (16 KB VDC), including the 2 MHz, screen-on and no-wait
 margin tests; its results are under *Speed*. With the library's 8x1 display, at 1 MHz with the
 screen on, the demo took 11 jiffies to stash the 9000-byte image and 12 to restore it, and the
 packed demo 20 and 14. `vdc_stash_fast` and `vdc_stash_slow` (and so the demos at 2 MHz), and a

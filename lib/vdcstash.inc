@@ -18,8 +18,9 @@
 ;
 ; Before including, VDCSTASH_ZP may name two free zero-page bytes (default $fb/$fc).
 ;
-; Speed: about 20 cycles a byte, because each byte waits for the VDC's ready bit. VICE measures
-; about 27 KB/s at 1 MHz.
+; Speed: the copy loops take 20 cycles a byte (21 reading) when the VDC is always ready. On a real
+; C128 a copy takes about 40, the rest spent waiting for the VDC's ready bit: source/VDCBench.asm
+; measures it. VICE measures about 27 KB/s at 1 MHz. lib/vdcstash_rle.inc moves fewer bytes.
 ;
 ; The library owns the VDC: it loads the C128 KERNAL's register table, so an 80-column display
 ; set up before GO64 is reset to the defaults. An interrupt handler that also uses the VDC must

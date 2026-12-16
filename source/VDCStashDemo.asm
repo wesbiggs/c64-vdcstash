@@ -4,6 +4,9 @@
 ; RAM (RUN it twice without a reset to see that), shows that a copy past the end of VDC RAM is
 ; refused, then draws a hi-res image, stashes it, wipes it and copies it back.
 ;
+; With VDCSTASH_DEMO_RLE defined (source/VDCStashRLEDemo.asm does that) it stashes the image
+; packed, with lib/vdcstash_rle.inc, and says how small it got.
+;
 ; Build, from the repository root:
 ;   acme -f cbm -o build/VDCStashDemo.prg source/VDCStashDemo.asm
 
@@ -22,7 +25,8 @@ ScreenLen  = 1000
 
 ; Where the splash goes in VDC RAM: the bitmap, the colors right after it, and a 6-byte header
 ; ("VDCS" and a checksum) that tells the next run the image is there. All of it is below $4000,
-; so it fits a 16 KB VDC.
+; so it fits a 16 KB VDC. Packed, the colors' stream starts where the bitmap's ends, and the
+; header says "VDCR".
 VBitmap    = $0000
 VScreen    = VBitmap + BitmapLen
 VHeader    = $3ff0
@@ -36,6 +40,9 @@ basend  !word 0
         jmp Main
 
 !source "lib/vdcstash.inc"
+!ifdef VDCSTASH_DEMO_RLE {
+!source "lib/vdcstash_rle.inc"
+}
 
 Main
         lda #0                  ; a second RUN starts with the variables the first left
@@ -126,8 +133,7 @@ NoOldStash
         jsr WaitSecond
 
         jsr ClockStart
-        +to_vdc_stash Bitmap, BitmapLen, VBitmap
-        +to_vdc_stash ScreenRAM, ScreenLen, VScreen
+        jsr StashSplash
         jsr ClockStop
         lda Elapsed
         sta StashTime
@@ -161,6 +167,17 @@ NoOldStash
         lda StashTime
         ldx StashTime+1
         jsr PrintJiffies
+!ifdef VDCSTASH_DEMO_RLE {
+        lda #<MsgPacked
+        ldy #>MsgPacked
+        jsr Print
+        lda Packed
+        ldx Packed+1
+        jsr PrintDec
+        lda #<MsgBytes
+        ldy #>MsgBytes
+        jsr Print
+}
         lda #<MsgRestored
         ldy #>MsgRestored
         jsr Print
@@ -170,10 +187,62 @@ NoOldStash
         jsr SumMatches
         jmp PrintMatch
 
+!ifndef VDCSTASH_DEMO_RLE {
+StashSplash
+        +to_vdc_stash Bitmap, BitmapLen, VBitmap
+        +to_vdc_stash ScreenRAM, ScreenLen, VScreen
+        rts
+
 RestoreSplash
         +from_vdc_stash VBitmap, BitmapLen, Bitmap
         +from_vdc_stash VScreen, ScreenLen, ScreenRAM
         rts
+} else {
+; Two streams back to back: the colors' starts at the bitmap's address plus its packed size.
+; Packed = both sizes.
+StashSplash
+        +to_vdc_stash_rle Bitmap, BitmapLen, VBitmap
+        lda vs_packed
+        sta Packed
+        lda vs_packed+1
+        sta Packed+1
+        jsr ScreenStream
+        jsr to_vdc_stash_rle
+        lda Packed
+        clc
+        adc vs_packed
+        sta Packed
+        lda Packed+1
+        adc vs_packed+1
+        sta Packed+1
+        rts
+
+RestoreSplash
+        +from_vdc_stash_rle VBitmap, BitmapLen, Bitmap
+        bcs +
+        jsr ScreenStream
+        jsr from_vdc_stash_rle
++       rts
+
+; vs_vdc += vs_packed; the colors' address and length
+ScreenStream
+        lda vs_vdc
+        clc
+        adc vs_packed
+        sta vs_vdc
+        lda vs_vdc+1
+        adc vs_packed+1
+        sta vs_vdc+1
+        lda #<ScreenRAM
+        sta vs_dram
+        lda #>ScreenRAM
+        sta vs_dram+1
+        lda #<ScreenLen
+        sta vs_len
+        lda #>ScreenLen
+        sta vs_len+1
+        rts
+}
 
 ; Title, stash size, and what earlier steps found, so a text screen the bitmap's colors
 ; overwrote still shows every result
@@ -617,7 +686,14 @@ Pow10   !word 10000, 1000, 100, 10, 1
 
 ; ---------------------------------------------------------------- data
 
+!ifndef VDCSTASH_DEMO_RLE {
 MsgTitle    !pet 147, "vdcstashdemo: c128 vdc ram from c64 mode", 13, 13, 0
+} else {
+MsgTitle    !pet 147, "vdcstashdemo, packed: c128 vdc ram", 13, "from c64 mode", 13, 13, 0
+MsgPacked   !pet "packed 9000 bytes into ", 0
+MsgBytes    !pet 13, 0
+Packed      !word 0
+}
 MsgNone     !pet "no vdc stash: not a c128, no vdc, or", 13, "the vdc never reports ready.", 13, 0
 MsgSize     !pet "vdc stash size: ", 0
 MsgKB       !pet "k", 13, 0
@@ -632,7 +708,11 @@ MsgJiffies  !pet " jiffies (1/60 s)", 13, 0
 MsgMatch    !pet "checksum matches.", 13, 0
 MsgMismatch !pet "checksum mismatch!", 13, 0
 
+!ifndef VDCSTASH_DEMO_RLE {
 Magic       !text "VDCS"
+} else {
+Magic       !text "VDCR"
+}
 HeaderBuf   !fill 6, 0
 Kb          !byte 0
 HadOld      !byte 0

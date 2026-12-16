@@ -39,8 +39,9 @@ and fall back to the disk when it is 0.
 - **Registers:** every call changes A, X and Y.
 - **Zero page:** two bytes, `$FB`/`$FC` by default. Define `VDCSTASH_ZP` before the `!source` to
   move them.
-- **Speed:** about 20 cycles a byte, because each byte waits for the VDC's ready bit. In VICE, a
-  9000-byte hi-res screen takes about a third of a second each way.
+- **Speed:** about 40 cycles a byte on a real C128. The loops need 20 (21 reading); the rest is
+  spent waiting for the VDC's ready bit. In VICE, a 9000-byte hi-res screen takes about a third of
+  a second each way. See *Speed* below, and the benchmark.
 
 **Detection.** It checks `$D030` for a C128's VIC-IIe before touching `$D600`, which on a C64 is
 a SID mirror. Then it waits, for at most about 0.7 s, for the VDC's ready bit, before and
@@ -59,10 +60,53 @@ about 24 jiffies (0.4 seconds) to either read or write 9,000 bytes. The VDC regi
 accessible for DMA writes, so the copy is done at the speed of the CPU. The library therefore
 bitbangs its little heart out at the rate of about 22 KB/sec.
 
+That is about 40 CPU cycles a byte, after the 5-6% that badlines take with the screen on and the
+1-2% of the KERNAL's interrupt. The copy loops take 20 cycles a byte (21 reading) when the VDC is
+ready every time, so about half the time goes on polling the ready bit: the VDC fits CPU accesses
+between its own display fetches and DRAM refresh, and with the KERNAL's 80x25 display, attributes
+on, it is busy most of each line. A faster CPU loop would only poll more. What can help is making
+the VDC less busy (a smaller display, no attributes), or moving fewer bytes (packed copies, below).
+`source/VDCBench.asm` measures both the waiting and the effect of the display settings.
+
 **The library owns the VDC.** Loading the register table resets an 80-column display set up
 before `GO64` to the C128's defaults. An interrupt handler that also uses the VDC must not run
 during a call, because `$D600` holds the selected register between the two halves of an
 access. The KERNAL's own interrupt handler doesn't touch the VDC.
+
+## Packed copies: `lib/vdcstash_rle.inc`
+
+The same calls with run-length packing. Include it after `lib/vdcstash.inc`:
+
+```asm
+!source "lib/vdcstash.inc"
+!source "lib/vdcstash_rle.inc"
+
+        +to_vdc_stash_rle   $2000, 8000, $0000  ; dramStart, len, vdcStart
+        ...                                      ; vs_packed: bytes it took in VDC RAM
+        +from_vdc_stash_rle $0000, 8000, $2000  ; vdcStart, maxLen, dramStart
+        bcs failed
+```
+
+| Call | Does |
+|---|---|
+| `to_vdc_stash_rle` | Packs `vs_len` bytes from `vs_dram` into VDC RAM at `vs_vdc`. Sets `vs_packed` to the bytes written there, a 2-byte header included. |
+| `from_vdc_stash_rle` | Unpacks the stream at `vs_vdc` into `vs_dram`, writing at most `vs_len` bytes. Sets `vs_unpacked` to the bytes written and `vs_packed` to the bytes read, so a second stream stored right after the first starts at `vs_vdc + vs_packed`. |
+| `+to_vdc_stash_rle dram, len, vdc` / `+from_vdc_stash_rle vdc, maxLen, dram` | Set the parameters from constants and call. |
+
+- **Results:** carry clear when done. Carry set, copying nothing, when there is no stash, when the
+  packed stream would run past the end of VDC RAM, or when the stream holds more than `vs_len`
+  bytes. Packing checks the room needed before it writes. When the worst case does not fit, it packs
+  once without writing to find the size.
+- **Format:** the unpacked length (2 bytes), then packets. `$00-$7F n`: `n+1` literal bytes follow.
+  `$80-$FF n`: the next byte, `n-$80+3` times. Data with no runs grows by 1 byte in 128.
+- **Speed:** the demo's test card packs from 9000 bytes to 2555. Packed copies trade VDC accesses
+  for CPU work, so they pay off only because the VDC is slow. In the simulator (below), with the
+  VDC's busy time set so that a plain copy takes 21-22 jiffies like the real machine, the
+  packed copy restores in about 14 jiffies and stashes in about 20. With no VDC waiting at all,
+  packing is slower than a plain copy. These are simulator numbers: the packed demo on a real C128
+  gives the real ones.
+- Unpacking checks the stored length, not the data. Keep a checksum, as the demo does, if a
+  damaged stash matters.
 
 ## The demo: `source/VDCStashDemo.asm`
 
@@ -76,18 +120,68 @@ Run it on a C128 in C64 mode. It:
    the bitmap and colors (9000 bytes) with a small header, wipes the screen, copies the card
    back and compares checksums.
 
+`source/VDCStashRLEDemo.asm` builds the same demo with packed copies. It also prints how small the
+image got. Its splash header says `VDCR`, so neither demo restores the other's splash.
+
+## The benchmark: `source/VDCBench.asm`
+
+Run on a C128 in C64 mode. It copies 8192 bytes to and from VDC RAM with the screen blanked and
+interrupts off. It times the copies in CIA cycles (wall time at the C64 clock) and prints, for
+five VDC display settings (the KERNAL's 80x25 with attributes, no attributes, one row, one row
+with no attributes, and 8x1):
+
+- **write, read:** cycles a byte for the library's copies, and in brackets the failed polls of the
+  ready bit a byte. Each failed poll costs 7 cycles. With no waiting at all the numbers are
+  20.0 (0.0) and 21.0 (0.0).
+- **no wait:** cycles a byte for a write loop that never checks the ready bit (14), then how many
+  of the 8192 bytes read back wrong. 0 would mean the VDC keeps up unpolled.
+
+Then it runs the same at 2 MHz (`$D030` bit 0) with the KERNAL's setting. If the copies are bound
+by the VDC, 2 MHz only adds polls. It overwrites VDC RAM, and sets the KERNAL's display back at
+the end. The display settings change only the visible area and attributes: the total timing
+registers and the refresh count stay as they are, because the VDC refreshes its DRAM from them.
+
 ## The test: `test/LibTest.asm`
 
 Round trips of awkward lengths (1, 255, 256, 257, 700) at awkward VDC addresses, a zero
 length, and copies that end exactly at the end of VDC RAM or one byte past it. It prints
 `LIBTEST: PASS`, or the number of the first check that failed. It overwrites VDC RAM.
 
+## The test: `test/RLETest.asm`
+
+Packed round trips of a pattern of runs and literals of awkward lengths (1-4, 127-131, 255, 300) at
+awkward VDC addresses, an empty stream, a stream longer than `vs_len` and a header past the end
+(both refused), data that does not fit even packed (refused, with VDC RAM left as it was), two
+streams back to back, and 16,300 bytes that need the sizing pass. It overwrites VDC RAM.
+
+## The simulator: `tools/vdcsim.py`
+
+A 6502 ([py65](https://pypi.org/project/py65/)) with a model of the VDC as seen from C64 mode:
+registers, 16 or 64 KB of RAM, and a ready bit that drops for a chosen number of cycles after
+each data access (`--busy MIN-MAX`; a write while not ready is lost). It models only as much of
+the C64 as these programs use. It checks logic, not speed: the VDC's busy time is a guess, so
+cycle counts from it say nothing certain about a real C128.
+
+```bash
+pip install py65
+python3 tools/vdcsim.py build/LibTest.prg
+python3 tools/vdcsim.py --kb 64 --busy 0-60 build/RLETest.prg
+python3 test/rle_fuzz.py        # random packed round trips against a reference in Python
+```
+
+`test/rle_fuzz.py` needs the label file from the build below. It checks the packed stream byte for
+byte against a reference packer, and unpacks it with a separate reference unpacker.
+
 ## Build
 
 With [ACME](https://sourceforge.net/projects/acme-crossass/) 0.97, from the repository root:
 
 ```bash
-mkdir -p build && acme -f cbm -o build/VDCStashDemo.prg source/VDCStashDemo.asm && acme -f cbm -o build/LibTest.prg test/LibTest.asm
+mkdir -p build
+for p in source/VDCStashDemo source/VDCStashRLEDemo source/VDCBench test/LibTest; do
+  acme -f cbm -o build/$(basename $p).prg $p.asm
+done
+acme -f cbm -l build/RLETest.lbl -o build/RLETest.prg test/RLETest.asm
 ```
 
 ## Tested
@@ -97,6 +191,10 @@ On a real C128 in C64 mode, LibTest passes once the VDC is set up (from a cold s
 was checked in VICE with the ready bit forced off, not on that machine.
 
 On a real C64, LibTest fails and the demo correctly reports that it is not running on a 128.
+
+The packed copies, the packed demo and the benchmark have so far run only in the simulator: RLETest
+passes with 16 and 64 KB and busy times from 0 to 90 cycles, the fuzz test with 0 to 40, and LibTest still
+passes there. They have not yet run on a real C128.
 
 In VICE 3.7.1:
 

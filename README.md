@@ -192,10 +192,6 @@ was checked in VICE with the ready bit forced off, not on that machine.
 
 On a real C64, LibTest fails and the demo correctly reports that it is not running on a 128.
 
-The packed copies, the packed demo and the benchmark have so far run only in the simulator: RLETest
-passes with 16 and 64 KB and busy times from 0 to 90 cycles, the fuzz test with 0 to 40, and LibTest still
-passes there. They have not yet run on a real C128.
-
 In VICE 3.7.1:
 
 - **`x128 -go64`** (PAL, VDC revision 2), with both 16 KB and 64 KB of VDC RAM. The demo ran
@@ -204,3 +200,7 @@ In VICE 3.7.1:
 
 Detection assumes that a 16 KB VDC in 64 KB mode ignores whole address bits, as VICE models
 it. A different aliasing pattern on real chips could make a 16 KB VDC read as 64 KB.
+
+The packed copies, the packed demo and the benchmark have so far run only in the simulator
+(`tools/vdcsim.py`), not on a real C128 or in VICE. RLETest passes there with 16 and 64 KB and
+VDC busy times from 0 to 90 cycles, the fuzz test with 0 to 40, and LibTest still passes.

@@ -13,8 +13,9 @@ Modeled: VDC registers and 16 or 64 KB of VDC RAM ($D600/$D601) with a ready bit
 random number of cycles after each data access; a write while not ready is lost. $D030 reads as
 a C128's (2 MHz is only a bit there: the clock does not change). CIA 2 timers A and B
 (free-running, B counting A's underflows), the raster in $D011/$D012, and the jiffy clock at
-$A1/$A2, all from the cycle count. CHROUT prints, and GETIN answers RETURN. Everything else is
-plain RAM: no ROMs, no interrupts.
+$A1/$A2, all from the cycle count. CHROUT prints, and GETIN answers RETURN. Of BASIC, only
+stand-ins for LINKPRG ($A533, relinks the program from TXTTAB) and LINPRT ($BDCD, prints A/X as a
+number). Everything else is plain RAM: no ROMs, no interrupts.
 """
 import argparse
 import random
@@ -25,6 +26,8 @@ from py65.memory import ObservableMemory
 
 CHROUT = 0xFFD2
 GETIN = 0xFFE4                      # answers RETURN at once
+LINKPRG = 0xA533                    # BASIC: relink the program's lines
+LINPRT = 0xBDCD                     # BASIC: print A (high) X (low) as a number
 DONE = 0xFFF0                       # the program's final RTS lands here
 
 
@@ -170,12 +173,26 @@ def machine(prg_path, kb=16, busy=(0, 40), seed=1, out=sys.stdout):
         mem[load_addr + i] = b
     mem[CHROUT] = 0x60              # RTS
     mem[GETIN] = 0x60
+    mem[LINKPRG] = 0x60
+    mem[LINPRT] = 0x60
     mem[0x01] = 0x37
 
     mpu = MPU(memory=mem, pc=start)
     mpu.out = out
     cpu_ref[0] = mpu
     return mpu, mem, vdc, start
+
+
+def linkprg(mem):
+    """What BASIC's LINKPRG does: each line's link to the next, from TXTTAB to a link of $00xx."""
+    p = mem[0x2B] | (mem[0x2C] << 8)
+    while mem[p + 1] != 0:
+        q = p + 4
+        while mem[q] != 0:
+            q += 1
+        q += 1
+        mem[p], mem[p + 1] = q & 0xFF, q >> 8
+        p = q
 
 
 def call(mpu, address, max_cycles=200_000_000):
@@ -193,6 +210,10 @@ def call(mpu, address, max_cycles=200_000_000):
             mpu.out.write("\n[a key]\n")
             mpu.a = 13
             mpu.p &= ~mpu.ZERO
+        elif mpu.pc == LINKPRG:
+            linkprg(mem)
+        elif mpu.pc == LINPRT:
+            mpu.out.write(str((mpu.a << 8) | mpu.x))
         mpu.step()
         if mpu.processorCycles > limit:
             raise RuntimeError("no return after %d cycles, PC=$%04X" % (max_cycles, mpu.pc))

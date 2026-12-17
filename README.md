@@ -190,6 +190,57 @@ It copies the image at 2 MHz with the screen blanked, so the image goes blank wh
 `source/VDCStashRLEDemo.asm` builds the same demo with packed copies, at 2 MHz too. It also prints how small the
 image got. Its splash header says `VDCR`, so neither demo restores the other's splash.
 
+## BASIC swap: `source/BasicSwap.asm`
+
+A second BASIC program kept in VDC RAM, swapped with the one in memory by a `SYS`. Load it and
+`RUN` it once: it moves itself to `$C000` (out of BASIC's way), then clears its own loader from
+BASIC memory, as `NEW` would. VDC RAM starts with an empty program.
+
+| | |
+|---|---|
+| `SYS 49152` | Swaps the program in memory with the one in VDC RAM. |
+| `SYS 49155` | Empties the VDC's program. |
+
+Keep a directory listing to look at while you work:
+
+```basic
+LOAD"$",8
+SYS 49152        : rem the listing goes to the vdc, memory is empty
+LOAD"MYPROG",8
+LIST             : rem ...work on it, then:
+SYS 49152        : rem the listing is back to LIST, myprog is in the vdc
+SYS 49152        : rem and myprog is back
+```
+
+Or two programs of your own:
+
+```basic
+10 PRINT "THIS IS PROGRAM A"
+SYS 49152
+10 PRINT "THIS IS PROGRAM B"
+RUN              : rem this is program b
+SYS 49152
+RUN              : rem this is program a
+```
+
+Each swap prints the size of each program. A swap:
+
+- **Swaps the larger of the two sizes.** It keeps the other program's length in a header in VDC
+  RAM (`BSWP` and a length at `$0000`; the program from `$0010`). That's room for 16,368 bytes on a
+  16 KB VDC.
+- **Clears variables** as `CLR` does, and relinks the program it brings in.
+- **Only works in direct mode,** not from a running program.
+- **Refuses a program that doesn't fit:** one too big for the VDC, or a stashed one that won't fit
+  under the top of BASIC memory. Nothing changes then.
+- **Runs at 2 MHz with the screen blanked,** at about 78 cycles a byte (from the simulator), so a
+  4 KB directory takes about 0.2 s and the largest program about 0.65 s.
+
+Loading and running it again keeps the program in VDC RAM, so you can reinstall it after a reset;
+a header that isn't its own counts as an empty program. It shares VDC RAM with the demos, so the
+demo's splash overwrites it. `make test` runs it in the simulator (`test/basicswap_test.py`),
+with stand-ins for the two BASIC ROM routines it calls (`LINKPRG` at `$A533`, `LINPRT` at
+`$BDCD`). It has not run on a C128 yet.
+
 ## The benchmark: `source/VDCBench.asm`
 
 Run on a C128 in C64 mode. It copies 8192 bytes to and from VDC RAM with interrupts and sprites
@@ -266,6 +317,7 @@ pip install py65
 python3 tools/vdcsim.py build/LibTest.prg
 python3 tools/vdcsim.py --kb 64 --busy 0-60 build/RLETest.prg
 python3 test/rle_fuzz.py        # random packed round trips against a reference in Python
+python3 test/basicswap_test.py  # BasicSwap with tokenized programs
 ```
 
 `make test` and `make fuzz` (below) build and run these. `test/rle_fuzz.py` needs the label file
@@ -279,8 +331,8 @@ root:
 
 ```bash
 make            # every program, into build/
-make demo       # or one: demo, slowdemo, rledemo, bench, libtest, rletest
-make test       # LibTest and RLETest in the simulator, 16 and 64 KB (pip install py65)
+make demo       # or one: demo, slowdemo, rledemo, bench, basicswap, libtest, rletest
+make test       # LibTest and RLETest in the simulator, 16 and 64 KB, then BasicSwap (pip install py65)
 make fuzz       # test/rle_fuzz.py
 make help       # the list
 ```

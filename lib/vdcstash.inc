@@ -7,6 +7,7 @@
 ;                          detects and sets up the VDC.
 ;   to_vdc_stash        copy vs_len bytes from C64 memory at vs_dram to VDC RAM at vs_vdc
 ;   from_vdc_stash      copy vs_len bytes from VDC RAM at vs_vdc to C64 memory at vs_dram
+;   swap_vdc_stash      exchange vs_len bytes of C64 memory at vs_dram with VDC RAM at vs_vdc
 ;   vdc_stash_init      detect and set up again (vdc_stash_size_kb does this once by itself)
 ;   vdc_stash_fast      2 MHz, with the 40-column screen blanked, until vdc_stash_slow: copies
 ;                       in between take half the time. Does nothing without a stash.
@@ -14,8 +15,9 @@
 ;
 ;   +to_vdc_stash   dramStart, len, vdcStart
 ;   +from_vdc_stash vdcStart, len, dramStart
+;   +swap_vdc_stash dramStart, len, vdcStart
 ;
-; The copies return carry clear when done, and carry set, copying nothing, when there is no
+; The copies and the swap return carry clear when done, and carry set, copying nothing, when there is no
 ; stash or vdcStart + len runs past the end of VDC RAM. They leave vs_dram, vs_vdc and vs_len as
 ; they were. Every call changes A, X and Y.
 ;
@@ -69,6 +71,22 @@ VS_DATA         = $d601
         lda #>.dram
         sta vs_dram+1
         jsr from_vdc_stash
+}
+
+!macro swap_vdc_stash .dram, .len, .vdc {
+        lda #<.dram
+        sta vs_dram
+        lda #>.dram
+        sta vs_dram+1
+        lda #<.len
+        sta vs_len
+        lda #>.len
+        sta vs_len+1
+        lda #<.vdc
+        sta vs_vdc
+        lda #>.vdc
+        sta vs_vdc+1
+        jsr swap_vdc_stash
 }
 
 ; ------------------------------------------------------------------------------ public
@@ -182,6 +200,72 @@ from_vdc_stash
         !if (>.page != >*) | (>.tail != >*) { !warn "vdcstash: a copy loop crosses a page: 1 cycle more a byte" }
 .ok     clc
 .out    rts
+
+; Exchange vs_len bytes of C64 memory at vs_dram with VDC RAM at vs_vdc, in place: afterwards each
+; holds what the other held. Same results and range check as the copies.
+;
+; The VDC's update address moves on after every read and every write, so each byte is: read the
+; VDC's byte (into X), move the address back, write the C64 byte there, store X in C64 memory.
+; vs_ptr is set back by vs_vdc's low byte, so Y is always the low byte of the VDC address, and
+; moving back is writing Y to R19. After the last byte of a VDC page the read has moved R18 on
+; too, so there it seeks in full. About 77 cycles a byte: 0.8 s for 20 KB at 2 MHz.
+!zone swap_vdc_stash
+swap_vdc_stash
+        jsr vs_prepare
+        bcs .out
+        lda vs_ptr              ; vs_ptr + Y = vs_dram while Y = the VDC address's low byte
+        sec
+        sbc vs_vdc
+        sta vs_ptr
+        bcs +
+        dec vs_ptr+1
++       lda vs_vdc+1
+        sta vs_cur              ; the VDC address's high byte
+        lda vs_len
+        sta vs_left
+        lda vs_len+1
+        sta vs_left+1
+        ora vs_left
+        beq .ok
+        ldy vs_vdc
+.loop
+-       bit VS_ADR
+        bpl -
+        ldx VS_DATA             ; the VDC's byte; its address moves on
+        cpy #$ff
+        beq .both
+        lda #19                 ; back: the low byte only
+        sta VS_ADR
+-       bit VS_ADR
+        bpl -
+        sty VS_DATA
+        lda #31
+        sta VS_ADR
+.put    lda (vs_ptr),y          ; the C64 byte to the VDC...
+-       bit VS_ADR
+        bpl -
+        sta VS_DATA
+        txa                     ; ...and the VDC's to C64 memory
+        sta (vs_ptr),y
+        iny
+        bne +
+        inc vs_ptr+1
+        inc vs_cur
++       lda vs_left
+        bne +
+        dec vs_left+1
++       dec vs_left
+        bne .loop
+        lda vs_left+1
+        bne .loop
+.ok     clc
+.out    rts
+.both   sty .lo                 ; R18 moved on as well: seek in full
+        lda vs_cur
+        jsr vs_seek             ; A = high, Y = low; keeps X, leaves R31 selected
+        ldy .lo
+        jmp .put
+.lo     !byte 0
 
 ; 2 MHz ($D030 bit 0) with the 40-column screen blanked ($D011 bit 4), for one or more copies.
 ; At 2 MHz the VIC-IIe fetches no display and the screen shows garbage, so it is blanked; with it
@@ -472,6 +556,8 @@ vs_dram         !word 0         ; C64 address
 vs_vdc          !word 0         ; VDC address
 vs_len          !word 0         ; byte count
 vs_kb           !byte $80       ; 0, 16 or 64 once detected
+vs_cur          !byte 0         ; swap: the VDC address's high byte
+vs_left         !word 0         ; swap: bytes left
 vs_fast         !byte 0         ; 1 between vdc_stash_fast and vdc_stash_slow
 vs_d011         !byte 0         ; $D011 as vdc_stash_fast found it
 vs_end          !byte 0, 0, 0

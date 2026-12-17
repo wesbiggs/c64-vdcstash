@@ -12,6 +12,9 @@ CHROUT  = $ffd2
 Src     = $4000             ; test pattern
 Dst     = $5000             ; copied back here
 Ptr     = $fd
+P2      = $22               ; a BASIC scratch pointer, free while this runs
+SwapB   = $6000             ; swap tests: what starts in VDC RAM
+SwapR   = $7000             ; swap tests: VDC RAM read back
 
 * = $0801
         !word basend, 10
@@ -32,6 +35,16 @@ basend  !word 0
         bcs .ok
         jmp Fail
 .ok
+}
+
+!macro swap_check .len, .page, .lo {
+        lda #.lo
+        sta SwapLo
+        lda #<.len
+        ldx #>.len
+        ldy #.page
+        jsr SwapTrip
+        +fail_if_cs
 }
 
 !macro check .n {
@@ -178,6 +191,42 @@ Main    lda #0
         beq +
 .bad12  jmp Fail
 +
+        ; swaps: A/X = length, Y = VDC page, SwapLo = VDC low byte
+        jsr MakeSwapB
+        +check 14
+        +swap_check 1, $01, $37
+        +check 15
+        +swap_check 255, $01, $ff     ; starts at a VDC page's last byte
+        +check 16
+        +swap_check 256, $12, $ff
+        +check 17
+        +swap_check 257, $23, $80
+        +check 18
+        +swap_check 700, $2a, $fe
+        +check 19                       ; nothing to swap
+        +swap_vdc_stash Dst, 0, $0100
+        +fail_if_cs
+        +check 20                       ; past the end: refused, nothing changed
+        lda #$5a
+        sta Dst
+        jsr EndPage
+        lda #1
+        sta vs_vdc
+        lda #<Dst
+        sta vs_dram
+        lda #>Dst
+        sta vs_dram+1
+        lda #0
+        sta vs_len
+        lda #1
+        sta vs_len+1
+        jsr swap_vdc_stash
+        +fail_if_cc
+        lda Dst
+        cmp #$5a
+        beq +
+        jmp Fail
++
         lda #<MsgPass
         ldy #>MsgPass
         jmp Print
@@ -272,6 +321,165 @@ RoundTrip
 .bad    sec
         rts
 
+; ---------------------------------------------------------------- swaps
+
+!zone SwapTrip
+; A/X = length, Y = VDC page, SwapLo = VDC low byte. Dst = Src and a marker; VDC RAM = SwapB,
+; one byte more. Swap, then check Dst = SwapB with its marker, VDC RAM = Src with SwapB's next
+; byte after it, and that a second swap gives Dst = Src again. Carry set on any failure.
+SwapTrip
+        sta vs_len
+        stx vs_len+1
+        sty vs_vdc+1
+        lda SwapLo
+        sta vs_vdc
+        lda #<Dst               ; Dst = Src, then $ee
+        ldx #>Dst
+        ldy #>Src
+        jsr CopyLen
+        lda #$ee
+        sta (P2),y
+        jsr OnePlus             ; VDC RAM = SwapB, one byte more
+        lda #<SwapB
+        sta vs_dram
+        lda #>SwapB
+        sta vs_dram+1
+        jsr to_vdc_stash
+        bcs .rts
+        jsr OneLess
+
+        lda #<Dst
+        sta vs_dram
+        lda #>Dst
+        sta vs_dram+1
+        jsr swap_vdc_stash
+        bcs .rts
+        lda #>SwapB             ; Dst = SwapB...
+        ldx #>Dst
+        jsr SameLen
+        bcs .rts
+        lda (P2),y              ; ...and its marker
+        cmp #$ee
+        bne .bad
+
+        jsr OnePlus             ; VDC RAM = Src, then SwapB's byte
+        lda #<SwapR
+        sta vs_dram
+        lda #>SwapR
+        sta vs_dram+1
+        jsr from_vdc_stash
+        bcs .rts
+        jsr OneLess
+        lda #>Src
+        ldx #>SwapR
+        jsr SameLen
+        bcs .rts
+        lda (P2),y
+        sta Tmp
+        lda Ptr+1               ; Ptr + Y is Src + vs_len: move it to SwapB + vs_len
+        clc
+        adc #>(SwapB - Src)
+        sta Ptr+1
+        lda (Ptr),y
+        cmp Tmp
+        bne .bad
+
+        lda #<Dst               ; and back
+        sta vs_dram
+        lda #>Dst
+        sta vs_dram+1
+        jsr swap_vdc_stash
+        bcs .rts
+        lda #>Src
+        ldx #>Dst
+        jmp SameLen
+.bad    sec
+.rts    rts
+
+OnePlus inc vs_len
+        bne +
+        inc vs_len+1
++       rts
+OneLess lda vs_len
+        bne +
+        dec vs_len+1
++       dec vs_len
+        rts
+
+; P2 = A/X (page aligned), Ptr = Y * 256: copy vs_len bytes from Ptr to P2; leaves P2 + Y at the end
+CopyLen sta P2
+        stx P2+1
+        sty Ptr+1
+        lda #0
+        sta Ptr
+        jsr LenCount
+-       lda Count
+        ora Count+1
+        beq +
+        lda (Ptr),y
+        sta (P2),y
+        jsr StepBoth
+        jmp -
++       rts
+
+; Ptr = A * 256, P2 = X * 256: carry clear if vs_len bytes match; leaves Ptr + Y, P2 + Y at the end
+SameLen sta Ptr+1
+        stx P2+1
+        lda #0
+        sta Ptr
+        sta P2
+        jsr LenCount
+-       lda Count
+        ora Count+1
+        beq +
+        lda (Ptr),y
+        cmp (P2),y
+        bne ++
+        jsr StepBoth
+        jmp -
++       clc
+        rts
+++      sec
+        rts
+
+LenCount
+        lda vs_len
+        sta Count
+        lda vs_len+1
+        sta Count+1
+        ldy #0
+        rts
+
+StepBoth
+        iny
+        bne +
+        inc Ptr+1
+        inc P2+1
++       lda Count
+        bne +
+        dec Count+1
++       dec Count
+        rts
+
+; SwapB: 4 pages that differ from Src
+MakeSwapB
+        ldx #0
+-       txa
+        eor #$c3
+        sta SwapB,x
+        txa
+        clc
+        adc #$71
+        sta SwapB+$100,x
+        txa
+        eor #$3c
+        sta SwapB+$200,x
+        txa
+        sta SwapB+$300,x
+        inx
+        bne -
+        rts
+
 EndPage lda #0
         sta vs_vdc
         lda Kb
@@ -316,3 +524,4 @@ CheckNo !byte 0
 Tmp     !byte 0
 D011    !byte 0
 Count   !word 0
+SwapLo  !byte 0

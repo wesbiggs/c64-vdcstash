@@ -32,13 +32,15 @@ and fall back to the disk when it is 0.
 | `vdc_stash_size_kb` | Returns the stash size in KB in A: 16, 64, or 0 (Z set) when this is not a C128, no VDC answers, or the VDC never reports ready. The first call detects and sets up the VDC. |
 | `to_vdc_stash` | Copies `vs_len` bytes from C64 memory at `vs_dram` to VDC RAM at `vs_vdc`. |
 | `from_vdc_stash` | Copies `vs_len` bytes from VDC RAM at `vs_vdc` to C64 memory at `vs_dram`. |
+| `swap_vdc_stash` | Exchanges `vs_len` bytes of C64 memory at `vs_dram` with VDC RAM at `vs_vdc`, in place: afterwards each holds what the other held. |
 | `vdc_stash_init` | Detects and sets up again. `vdc_stash_size_kb` does this once by itself. |
 | `vdc_stash_fast` | Blanks the 40-column screen and switches to 2 MHz, so the copies that follow take half the time. Does nothing when there is no stash, or when already fast. |
 | `vdc_stash_slow` | Switches back to 1 MHz and turns the screen back on as `vdc_stash_fast` found it. Does nothing when not fast. |
 | `+to_vdc_stash dram, len, vdc` | Sets the three parameters from constants and calls `to_vdc_stash`. |
 | `+from_vdc_stash vdc, len, dram` | Sets the three parameters from constants and calls `from_vdc_stash`. |
+| `+swap_vdc_stash dram, len, vdc` | Sets the three parameters from constants and calls `swap_vdc_stash`. |
 
-- **Results:** the copies return carry clear when done. They return carry set and copy nothing
+- **Results:** the copies and the swap return carry clear when done. They return carry set and copy nothing
   when there is no stash, or when `vdcStart + len` runs past the end of VDC RAM.
 - **Parameters:** `vs_dram`, `vs_vdc` and `vs_len` are words in the library. For addresses known
   only at run time, store them there and `JSR` the routine. The copies leave them unchanged, so
@@ -100,6 +102,15 @@ It leaves the total timing (R0, R4, R5, R7) and the refresh count (R36) as the K
 because the VDC refreshes its DRAM from them. A monitor on the 80-column port shows one row of 8
 characters. The demo's 9000-byte image then took 11 jiffies to stash and 12 to restore, instead of
 24, and 6 and 7 at 2 MHz (below).
+
+**Swapping.** `swap_vdc_stash` keeps both sides, with no buffer: each byte goes through the X
+register. Because the VDC's address moves on after every read and every write, it reads the VDC's
+byte, moves the address back, writes the C64 byte, and stores the VDC's byte in C64 memory. That
+is about 78 cycles a byte, so 20 KB takes about 1.6 s at 1 MHz or 0.8 s between `vdc_stash_fast`
+and `vdc_stash_slow` (measured in the simulator, where the VDC never makes it wait, as the real
+one did not at 8x1). To swap two things of different sizes, such as two BASIC programs, swap the
+larger size, and keep what tells them apart, such as BASIC's end-of-program pointer at
+`$2D`/`$2E`, in a few bytes that are swapped too.
 
 **2 MHz.** On a C128 in C64 mode, `$D030` bit 0 still switches the CPU to 2 MHz, and copies then
 take about 10.5 and 11.4 µs a byte instead of 20 and 21. At 2 MHz the VIC-IIe fetches no display,
@@ -228,7 +239,9 @@ settings change only the visible area and attributes, never the total timing or 
 ## The test: `test/LibTest.asm`
 
 Round trips of awkward lengths (1, 255, 256, 257, 700) at awkward VDC addresses, a zero
-length, copies that end exactly at the end of VDC RAM or one byte past it, and a copy between
+length, copies that end exactly at the end of VDC RAM or one byte past it, swaps of the same
+awkward lengths (some starting at the last byte of a VDC page) checked both ways and swapped back,
+a refused swap past the end that changes nothing, and a copy between
 `vdc_stash_fast` and `vdc_stash_slow`, which must set and clear 2 MHz and blank and restore the
 screen, also when called twice. It prints
 `LIBTEST: PASS`, or the number of the first check that failed. It overwrites VDC RAM.
@@ -298,7 +311,7 @@ no-wait margin tests; its results are under *Speed*. With the library's 8x1 disp
 11 jiffies to stash the 9000-byte image and 12 to restore it at 1 MHz with the screen on, and 6
 and 7 at 2 MHz with `vdc_stash_fast` (its default now). The packed demo took 20 and 14 at 1 MHz, and 10 and 7 at 2 MHz.
 A splash left in VDC RAM by one run of the demo came back intact in the next run, a minute later:
-the VDC's DRAM keeps its data with the 8x1 display. The packed copies have otherwise run only in
+the VDC's DRAM keeps its data with the 8x1 display. `swap_vdc_stash` and the packed copies have otherwise run only in
 the simulator (`tools/vdcsim.py`), not in VICE.
 RLETest passes there with 16 and 64 KB and
 VDC busy times from 0 to 90 cycles, the fuzz test with 0 to 40, and LibTest still passes.
